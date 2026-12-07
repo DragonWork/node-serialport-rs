@@ -42,7 +42,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           package-manager-cache: false
@@ -91,7 +91,7 @@ jobs:
         with:
           ref: ${{ needs.targets.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ needs.targets.outputs.node-latest }}
           package-manager-cache: false
@@ -156,7 +156,7 @@ jobs:
         with:
           ref: ${{ needs.targets.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ needs.targets.outputs.node-latest }}
           package-manager-cache: false
@@ -210,7 +210,7 @@ jobs:
           NODE_MAJOR: ${{ needs.targets.outputs.node-latest }}
         run: |
           docker run --rm -e EXPECTED_TARGET -v "$PWD:/project:ro" -w /project "node:${NODE_MAJOR}-alpine" npm run test:packed
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: '!matrix.alpine'
         with:
           node-version: ${{ needs.targets.outputs.node-latest }}
@@ -234,7 +234,7 @@ jobs:
         with:
           ref: ${{ needs.targets.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ needs.targets.outputs.node-latest }}
           registry-url: https://registry.npmjs.org

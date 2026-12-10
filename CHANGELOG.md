@@ -1,5 +1,15 @@
 # Changelog
 
+## What's Changed in v1.2.1 (2026-12-10)
+
+* fix(release): wait for public npm tarballs by @DragonWork
+* build(deps): bump windows-sys from 0.61.2 to 0.101.0 (#40) by @dependabot[bot] in [#40](https://github.com/DragonWork/node-serialport-rs/pull/40)
+* chore(deps): bump the compatible-npm-updates group across 1 directory with 2 updates (#41) by @dependabot[bot] in [#41](https://github.com/DragonWork/node-serialport-rs/pull/41)
+* chore(deps): bump the actions group across 1 directory with 2 updates (#44) by @dependabot[bot] in [#44](https://github.com/DragonWork/node-serialport-rs/pull/44)
+* build(deps): bump the compatible-cargo-updates group with 2 updates (#43) by @dependabot[bot] in [#43](https://github.com/DragonWork/node-serialport-rs/pull/43)
+
+**Full Changelog**: https://github.com/DragonWork/node-serialport-rs/compare/v1.2.0...v1.2.1
+
 ## What's Changed in v1.2.0 (2026-11-25)
 
 * chore(deps): update Rust dependencies by @DragonWork

@@ -45,6 +45,14 @@ function canceled(message = 'Port is closed') {
   return new BindingsError(message, { canceled: true });
 }
 
+// N-API sees the intrinsic view length even if JavaScript shadows .length.
+function writeView(buffer: Buffer, length: number): Buffer {
+  const actual = getLength.call(buffer);
+  if (length === actual) return buffer;
+  if (!Number.isSafeInteger(length) || length < 0 || length > actual) throw new RangeError('Invalid write length');
+  return buffer.subarray(0, length);
+}
+
 function localBuffer(buffer: Buffer): Buffer {
   // Other JS threads may mutate shared memory while Rust borrows it.
   const store = getBackingStore.call(buffer);
@@ -350,13 +358,15 @@ class BindingPort {
 
   async write(buffer: Buffer): Promise<void> {
     if (!Buffer.isBuffer(buffer)) throw new TypeError('buffer must be a Buffer');
-    if (buffer.length > CHUNK_SIZE) return this.writev([buffer]);
+    const length = buffer.length;
+    buffer = writeView(buffer, length);
+    if (length > CHUNK_SIZE) return this.writev([buffer]);
     if (!this.isOpen || this._closing) throw canceled();
     if (this._writing) throw new Error('Write already pending');
     this._writing = true;
     try {
       this._writePromise = RESOLVED;
-      if (buffer.length) {
+      if (length) {
         if (this._pending.size >= 64) throw new Error('Too many pending serial operations');
         const id = this._id();
         this._ordered++;
@@ -389,13 +399,12 @@ class BindingPort {
     this._writePromise = (async () => {
       let batch: Buffer[] = [];
       let size = 0;
-      for (const buffer of buffers) {
-        for (let offset = 0; offset < buffer.length;) {
-          const count = Math.min(buffer.length - offset, CHUNK_SIZE - size);
-          // N-API sees the intrinsic view length, even if JavaScript shadows .length.
-          batch.push(
-            offset === 0 && count === getLength.call(buffer) ? buffer : buffer.subarray(offset, offset + count),
-          );
+      for (const input of buffers) {
+        const length = input.length;
+        const buffer = writeView(input, length);
+        for (let offset = 0; offset < length;) {
+          const count = Math.min(length - offset, CHUNK_SIZE - size);
+          batch.push(count === length ? buffer : buffer.subarray(offset, offset + count));
           offset += count;
           size += count;
           if (size === CHUNK_SIZE || batch.length === 1024) {

@@ -438,14 +438,18 @@ test('vectored writes preserve immutable inputs across the native byte limit', {
   assert.equal(parts[2].length, 32 * 1024);
 });
 
-test('vectored writes retain slicing semantics for a shadowed Buffer length', { timeout: 5000 }, async t => {
+test('scalar and vectored writes respect a shadowed Buffer length', { timeout: 5000 }, async t => {
   const terminal = await pty(t);
   const port = await RustBinding.open({ path: terminal.path, baudRate: 115200 });
   t.after(() => port.isOpen && port.close());
   const buffer = Buffer.from('prefix unused');
   Object.defineProperty(buffer, 'length', { value: 6 });
+  await port.write(buffer);
   await port.writev([buffer, Buffer.from('!')]);
-  assert.equal(await terminal.command('read 7'), Buffer.from('prefix!').toString('hex'));
+  assert.equal(await terminal.command('read 13'), Buffer.from('prefixprefix!').toString('hex'));
+  const invalid = Object.defineProperty(Buffer.alloc(1), 'length', { value: 2 });
+  await assert.rejects(port.write(invalid), RangeError);
+  await assert.rejects(port.writev([invalid]), RangeError);
 });
 
 test(

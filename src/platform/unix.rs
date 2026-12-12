@@ -52,12 +52,19 @@ pub(crate) fn output_pending(port: &impl AsFd) -> io::Result<bool> {
     let request = libc::TIOCOUTQ;
     let mut bytes: libc::c_int = 0;
     // SAFETY: TIOCOUTQ writes one c_int and the port owns the descriptor.
-    match syscall_result(unsafe {
-        libc::ioctl(port.as_fd().as_raw_fd(), request as _, &raw mut bytes)
-    }) {
-        Ok(()) => Ok(bytes != 0),
-        Err(error) if unsupported_ioctl(&error) => Ok(false),
-        Err(error) => Err(error),
+    syscall_result(unsafe { libc::ioctl(port.as_fd().as_raw_fd(), request as _, &raw mut bytes) })
+        .map(|()| bytes != 0)
+        .or_else(output_probe_error)
+}
+
+fn output_probe_error(error: io::Error) -> io::Result<bool> {
+    // Let the reactor recheck on its next drain tick, yielding to reads and close.
+    if error.kind() == io::ErrorKind::Interrupted {
+        Ok(true)
+    } else if unsupported_ioctl(&error) {
+        Ok(false)
+    } else {
+        Err(error)
     }
 }
 
@@ -266,6 +273,11 @@ mod tests {
             let error = ignore_unsupported_break(io::Error::from_raw_os_error(errno)).unwrap_err();
             assert_eq!(error.raw_os_error(), Some(errno));
         }
+    }
+
+    #[test]
+    fn interrupted_output_probe_keeps_the_drain_pending() {
+        assert!(output_probe_error(io::Error::from_raw_os_error(libc::EINTR)).unwrap());
     }
 
     #[cfg(target_os = "linux")]

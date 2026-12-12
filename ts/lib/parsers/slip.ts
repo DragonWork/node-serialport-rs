@@ -6,6 +6,7 @@
 import { Transform, type TransformCallback } from 'node:stream';
 import type { SlipEncoderOptions, SlipDecoderOptions } from '../../public-api';
 import { ByteQueue, integer, frameTooLarge } from './bytes';
+import { localBuffer } from '../buffers';
 
 type SlipSettings = SlipEncoderOptions & Required<Pick<SlipEncoderOptions, 'ESC' | 'END' | 'ESC_END' | 'ESC_ESC'>>;
 
@@ -36,7 +37,9 @@ class SlipEncoder extends Transform {
     if (START !== undefined && ESC_START !== undefined) this.#codes[START] = ESC_START;
   }
 
-  _transform(chunk: Buffer, encoding: BufferEncoding, callback: TransformCallback) {
+  _transform(chunk: Buffer | string, encoding: BufferEncoding, callback: TransformCallback) {
+    // Both the escape count and the encoding pass must see the same payload.
+    chunk = typeof chunk === 'string' ? Buffer.from(chunk, encoding) : localBuffer(chunk);
     const size = chunk.length;
     const { START, END, ESC, ESC_START, bluetoothQuirk } = this.#options;
     if (bluetoothQuirk && !size) return callback();

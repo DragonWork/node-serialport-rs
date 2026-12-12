@@ -90,6 +90,16 @@ test('SLIP encoding snapshots unescaped payloads around the bulk-copy boundary',
   }
 });
 
+test('SLIP encoding normalizes strings and snapshots shared storage before scanning for escapes', async () => {
+  assert.deepEqual(await parse(new SlipEncoder({ decodeStrings: false }), ['µ']), [Buffer.from([0xc2, 0xb5, 0xc0])]);
+  const payload = Buffer.from(new SharedArrayBuffer(512)).fill(0x31);
+  payload[256] = 0xc0;
+  const expected = await parse(new SlipEncoder(), [Buffer.from(payload)]);
+  Object.defineProperty(payload, 'buffer', { value: new ArrayBuffer(512) });
+  payload.indexOf = () => assert.fail('escape scan read live shared storage');
+  assert.deepEqual(await parse(new SlipEncoder(), [payload]), expected);
+});
+
 test('SLIP encoding escapes markers anywhere in a large payload', async () => {
   const options = { START: 0, END: 2, ESC: 1, ESC_START: 3, ESC_END: 4, ESC_ESC: 5 };
   for (const [byte, escape] of [

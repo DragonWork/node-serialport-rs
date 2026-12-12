@@ -3,7 +3,7 @@
 
 'use strict';
 
-import { types } from 'node:util';
+import { getLength, localBuffer } from './buffers';
 import { modemOptions, validateRustOptions, validateBaudRate, validateSetOptions } from './options';
 import type {
   RustOpenOptions,
@@ -14,17 +14,12 @@ import type {
   UpdateOptions,
 } from '../public-api';
 import type { NativeAddon, NativeHandle, NativeEvent, ControlOperation } from './native';
-const { isSharedArrayBuffer } = types;
 let native: NativeAddon | undefined;
 const loadNative = (): NativeAddon => (native ??= (require('./native') as typeof import('./native')).loadNative());
 const CHUNK_SIZE = 64 * 1024;
 const PACKED_WRITE_SIZE = 4096;
 const READ_SLOTS = 32;
 const RESOLVED = Promise.resolve();
-const localStores = new WeakSet();
-const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
-const getBackingStore = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'buffer')!.get!;
-const getLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length')!.get!;
 
 class BindingsError extends Error {
   canceled: boolean;
@@ -51,16 +46,6 @@ function writeView(buffer: Buffer, length: number): Buffer {
   if (length === actual) return buffer;
   if (!Number.isSafeInteger(length) || length < 0 || length > actual) throw new RangeError('Invalid write length');
   return buffer.subarray(0, length);
-}
-
-function localBuffer(buffer: Buffer): Buffer {
-  // Other JS threads may mutate shared memory while Rust borrows it.
-  const store = getBackingStore.call(buffer);
-  if (!localStores.has(store)) {
-    if (isSharedArrayBuffer(store)) return Buffer.from(buffer);
-    localStores.add(store);
-  }
-  return buffer;
 }
 
 interface Pending {

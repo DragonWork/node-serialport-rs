@@ -3,6 +3,13 @@
 
 # serialport-rs for Node.js
 
+[![npm version](https://img.shields.io/npm/v/serialport-rs?logo=npm&logoColor=white&color=CB3837)](https://www.npmjs.com/package/serialport-rs)
+[![CI on main](https://img.shields.io/github/actions/workflow/status/DragonWork/node-serialport-rs/test.yml?branch=main&label=CI&logo=githubactions&logoColor=white)](https://github.com/DragonWork/node-serialport-rs/actions/workflows/test.yml)
+[![Supported Node.js versions](https://img.shields.io/node/v/serialport-rs?label=Node.js&logo=nodedotjs&logoColor=white&color=43853D)](https://github.com/DragonWork/node-serialport-rs#install)
+[![TypeScript declarations](https://img.shields.io/npm/types/serialport-rs?label=types&logo=typescript&logoColor=white&color=3178C6)](https://github.com/DragonWork/node-serialport-rs/blob/main/ts/public-api.d.ts)
+[![Rust native addon, Node-API 8](https://img.shields.io/badge/Node--API-8-B54719?logo=rust&logoColor=white)](https://github.com/DragonWork/node-serialport-rs/blob/main/docs/platforms.md)
+[![License](https://img.shields.io/npm/l/serialport-rs?label=license&color=7654A5)](https://github.com/DragonWork/node-serialport-rs/blob/main/LICENSE)
+
 **SerialPort-compatible serial I/O for Node.js, backed by Rust.**
 
 Use a familiar SerialPort 13-style API with a Rust native backend. Streams,

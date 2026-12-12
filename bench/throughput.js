@@ -75,8 +75,9 @@ class Echo {
     this.child = spawn(join(__dirname, '../target/release/examples/echo'), { stdio: ['pipe', 'pipe', 'pipe'] });
     this.exited = new Promise(resolve => this.child.once('close', resolve));
     this.child.on('error', error => this.fail(error));
-    this.child.on('exit', () => {
-      if (!this.closing) this.fail(new Error('Echo helper exited'));
+    this.child.stdin.on('error', error => this.fail(error));
+    this.child.on('close', (code, signal) => {
+      if (!this.closing) this.fail(new Error(`Echo helper exited (${signal ?? code}): ${this.stderr}`));
     });
     this.stderr = '';
     this.child.stderr.on('data', data => {
@@ -92,6 +93,7 @@ class Echo {
 
   async open() {
     const first = await this.lines.next();
+    if (this.failure) throw this.failure;
     assert(!first.done, `Echo helper failed: ${this.stderr}`);
     this.port = new SerialPortStream({
       path: first.value,

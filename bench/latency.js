@@ -62,14 +62,33 @@ function call(port, method) {
 
 async function main() {
   const child = spawn(join(__dirname, '../target/release/examples/echo'), { stdio: ['pipe', 'pipe', 'pipe'] });
+  const closed = new Promise(resolve => child.once('close', resolve));
   let helperError = '';
+  let pending;
+  let failure;
+  let closing = false;
+  function fail(error) {
+    failure ??= error;
+    pending?.reject(failure);
+    pending?.finishWrite();
+  }
+  child.on('error', fail);
+  child.stdin.on('error', fail);
+  child.on('close', (code, signal) => {
+    if (!closing) fail(new Error(`Echo helper exited (${signal ?? code}): ${helperError}`));
+  });
   child.stderr.on('data', data => {
-    helperError += data;
+    helperError = (helperError + data).slice(-8192);
   });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   let port;
+  const timeout = setTimeout(() => {
+    fail(new Error(`Echo stalled after ${pending?.offset ?? 0} of ${bytes} bytes`));
+    child.kill();
+  }, 30000).unref();
   try {
     const first = await lines.next();
+    if (failure) throw failure;
     assert(!first.done, `Echo helper failed: ${helperError}`);
     port = new SerialPortStream({
       path: first.value,
@@ -77,11 +96,9 @@ async function main() {
       autoOpen: false,
       binding,
     });
-    let pending;
-    let failure;
-    port.on('error', error => {
-      failure = error;
-      pending?.reject(error);
+    port.on('error', fail);
+    port.on('close', () => {
+      if (!closing) fail(new Error('Port closed during benchmark'));
     });
     const payload = Buffer.allocUnsafe(bytes);
     for (let i = 0; i < bytes; i++) payload[i] = i & 255;
@@ -90,15 +107,12 @@ async function main() {
     );
     port.on('data', data => {
       const receivedAt = process.hrtime.bigint();
-      assert(pending, 'Unexpected serial data');
+      if (!pending) return fail(new Error('Unexpected serial data'));
       const end = pending.offset + data.length;
-      assert(end <= bytes && data.equals(payload.subarray(pending.offset, end)), 'Corrupted or duplicated echo');
+      if (end > bytes || !data.equals(payload.subarray(pending.offset, end)))
+        return fail(new Error('Corrupted or duplicated echo'));
       pending.offset = end;
-      if (end === bytes) {
-        const { resolve } = pending;
-        pending = undefined;
-        resolve(receivedAt);
-      }
+      if (end === bytes) pending.resolve(receivedAt);
     });
     await call(port, 'open');
     child.stdin.write('start\n');
@@ -110,21 +124,20 @@ async function main() {
     let cpuStart;
     let started;
     for (let i = 0; i < warmup + samples; i++) {
-      if (failure) throw failure;
       if (i === warmup) {
         cpuStart = process.cpuUsage();
         started = process.hrtime.bigint();
       }
       // Optional gaps are outside the measured round trip; no heartbeat timer runs during I/O.
       if (gapMs && i >= warmup) await delay(gapMs);
+      if (failure) throw failure;
+      timeout.refresh();
       payload.writeUInt32LE(i, 0);
-      const response = new Promise((resolve, reject) => {
-        pending = { offset: 0, resolve, reject };
-      });
-      let onWrite;
-      const written = new Promise((resolve, reject) => {
-        onWrite = error => (error ? reject(error) : resolve(process.hrtime.bigint()));
-      });
+      const { promise: response, resolve, reject } = Promise.withResolvers();
+      const { promise: written, resolve: finishWrite } = Promise.withResolvers();
+      pending = { offset: 0, resolve, reject, finishWrite };
+      // The write callback can fail before the echo or arrive after it.
+      const onWrite = error => (error ? fail(error) : finishWrite(process.hrtime.bigint()));
       const sentAt = process.hrtime.bigint();
       if (segments === 1) port.write(payload, onWrite);
       else {
@@ -137,6 +150,8 @@ async function main() {
       const receivedAt = await response;
       const continuedAt = process.hrtime.bigint();
       const writtenAt = await written;
+      pending = undefined;
+      if (failure) throw failure;
       if (i >= warmup) {
         eventUs.push(Number(receivedAt - sentAt) / 1000);
         promiseUs.push(Number(continuedAt - sentAt) / 1000);
@@ -147,10 +162,12 @@ async function main() {
     const activeCpu = process.cpuUsage(cpuStart);
     const activeCpuUs = activeCpu.user + activeCpu.system;
     await call(port, 'drain');
+    clearTimeout(timeout);
     // Include a pending read after traffic, where stale readiness can cause a busy loop.
     const idleStart = process.hrtime.bigint();
     const idleCpuStart = process.cpuUsage();
     if (idleMs) await delay(idleMs);
+    if (failure) throw failure;
     const idleElapsedMs = Number(process.hrtime.bigint() - idleStart) / 1e6;
     const idleCpu = process.cpuUsage(idleCpuStart);
     const idleCpuMs = (idleCpu.user + idleCpu.system) / 1000;
@@ -193,10 +210,13 @@ async function main() {
       }),
     );
   } finally {
+    closing = true;
+    clearTimeout(timeout);
     try {
       if (port?.isOpen) await call(port, 'close');
     } finally {
       child.kill();
+      await closed;
     }
   }
 }

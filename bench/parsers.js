@@ -3,6 +3,7 @@
 
 'use strict';
 
+const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { resolve } = require('node:path');
 const parsers = require(process.argv[2] ? resolve(process.argv[2]) : '..');
@@ -15,9 +16,10 @@ const noisyPacket = Buffer.concat([Buffer.alloc(8192, 0x31), packet]);
 const slip = Buffer.alloc(4097, 0x31);
 slip[4096] = 0xc0;
 const escapedSlip = Buffer.concat([Buffer.alloc(4096, Buffer.from([0xdb, 0xdd])), Buffer.from([0xc0])]);
+const encodeBytes = 4 * 1024 * 1024;
 const cases = [
   ['fixed 64-byte frames', 'ByteLengthParser', { length: 64 }, Buffer.alloc(4 * 1024 * 1024, 0x31), 4096],
-  ['128-byte lines', 'DelimiterParser', { delimiter: '\n' }, lines, 4096],
+  ['128-byte lines', 'DelimiterParser', { delimiter: '\n' }, lines, 4096, 32768 * 127],
   ['256 KiB fragmented line', 'DelimiterParser', { delimiter: '\n' }, Buffer.alloc(256 * 1024, 0x31), 64],
   [
     '1 KiB length-prefixed packets',
@@ -32,16 +34,24 @@ const cases = [
     { lengthBytes: 2, packetOverhead: 3, maxLen: 65535 },
     Buffer.concat(Array(128).fill(noisyPacket)),
     4096,
+    128 * packet.length,
   ],
-  ['SLIP 4 KiB decode', 'SlipDecoder', {}, Buffer.concat(Array(64).fill(slip)), 64],
-  ['SLIP aligned 4 KiB decode', 'SlipDecoder', {}, Buffer.concat(Array(64).fill(slip)), slip.length],
-  ['SLIP escaped decode', 'SlipDecoder', {}, Buffer.concat(Array(64).fill(escapedSlip)), 64],
-  ['SLIP 4 KiB encode', 'SlipEncoder', {}, Buffer.alloc(4 * 1024 * 1024, 0x31), 4096],
-  ['SLIP 32-byte encode', 'SlipEncoder', {}, Buffer.alloc(4 * 1024 * 1024, 0x31), 32],
-  ['SLIP escaped 4 KiB encode', 'SlipEncoder', {}, Buffer.alloc(4 * 1024 * 1024, 0xdb), 4096],
+  ['SLIP 4 KiB decode', 'SlipDecoder', {}, Buffer.concat(Array(64).fill(slip)), 64, 64 * 4096],
+  ['SLIP aligned 4 KiB decode', 'SlipDecoder', {}, Buffer.concat(Array(64).fill(slip)), slip.length, 64 * 4096],
+  ['SLIP escaped decode', 'SlipDecoder', {}, Buffer.concat(Array(64).fill(escapedSlip)), 64, 64 * 2048],
+  ['SLIP 4 KiB encode', 'SlipEncoder', {}, Buffer.alloc(encodeBytes, 0x31), 4096, encodeBytes + encodeBytes / 4096],
+  ['SLIP 32-byte encode', 'SlipEncoder', {}, Buffer.alloc(encodeBytes, 0x31), 32, encodeBytes + encodeBytes / 32],
+  [
+    'SLIP escaped 4 KiB encode',
+    'SlipEncoder',
+    {},
+    Buffer.alloc(encodeBytes, 0xdb),
+    4096,
+    2 * encodeBytes + encodeBytes / 4096,
+  ],
 ];
 
-async function run([name, Parser, options, input, chunkSize]) {
+async function run([name, Parser, options, input, chunkSize, expectedBytes = input.length]) {
   const times = [];
   const cpus = [];
   let outputBytes = 0;
@@ -61,6 +71,11 @@ async function run([name, Parser, options, input, chunkSize]) {
     await end;
     const ms = performance.now() - start;
     const cpu = process.cpuUsage(cpuStart);
+    assert.equal(
+      outputBytes,
+      expectedBytes,
+      `${name} trial ${trial} produced ${outputBytes} of ${expectedBytes} bytes`,
+    );
     if (trial) {
       times.push(ms);
       cpus.push((cpu.user + cpu.system) / 1000);

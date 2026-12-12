@@ -17,8 +17,19 @@ class ByteLengthParser extends Transform {
   }
 
   _transform(chunk: Buffer, encoding: BufferEncoding, callback: TransformCallback) {
-    this.#bytes.append(chunk);
-    while (this.#bytes.length >= this.length) this.push(this.#bytes.take(this.length));
+    if (this.#bytes.length) {
+      this.#bytes.append(chunk);
+      while (this.#bytes.length >= this.length) this.push(this.#bytes.take(this.length));
+      return callback();
+    }
+    // Complete frames are already contiguous. Only queue the split tail.
+    let offset = 0;
+    while (offset + this.length <= chunk.length) {
+      const end = offset + this.length;
+      this.push(chunk.subarray(offset, end));
+      offset = end;
+    }
+    if (offset < chunk.length) this.#bytes.append(offset ? chunk.subarray(offset) : chunk);
     callback();
   }
 

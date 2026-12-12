@@ -34,7 +34,7 @@ class DelimiterParser extends Transform {
       const excluded = this.includeDelimiter ? 0 : this.delimiter.length;
       if (this.#bytes.length) {
         this.#bytes.append(chunk.subarray(offset, end));
-        this.push(this.#bytes.take(this.#bytes.length - excluded));
+        this.push(this.#bytes.peek(this.#bytes.length - excluded));
         this.#bytes.clear();
       } else this.push(chunk.subarray(offset, end - excluded));
       offset = end;
@@ -45,7 +45,7 @@ class DelimiterParser extends Transform {
       this.#bytes.length + chunk.length - offset - this.#matcher.pendingBytes > this.#maxFrameLength
     )
       return callback(this.#overflow());
-    this.#bytes.append(chunk.subarray(offset));
+    if (offset < chunk.length) this.#bytes.append(offset ? chunk.subarray(offset) : chunk);
     callback();
   }
 

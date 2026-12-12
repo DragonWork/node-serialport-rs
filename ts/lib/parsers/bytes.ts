@@ -49,6 +49,7 @@ class ByteQueue {
 
   discard(length: number) {
     if (length > this.length || length < 0) throw new RangeError('Invalid byte count');
+    if (length === this.length) return this.clear();
     this.length -= length;
     while (length) {
       const available = this.#chunks[this.#head]!.length - this.#offset;
@@ -60,8 +61,7 @@ class ByteQueue {
       this.#chunks[this.#head++] = undefined;
       this.#offset = 0;
     }
-    if (!this.length) this.clear();
-    else if (this.#head >= 64 && this.#head * 2 >= this.#chunks.length) {
+    if (this.#head >= 64 && this.#head * 2 >= this.#chunks.length) {
       this.#chunks = this.#chunks.slice(this.#head);
       this.#head = 0;
     }
@@ -106,6 +106,10 @@ class DelimiterMatcher {
 
   // Return the end of the next delimiter, retaining only a partial prefix.
   find(chunk: Buffer, offset = 0) {
+    if (this.delimiter.length === 1) {
+      const index = chunk.indexOf(this.delimiter[0], offset);
+      return index === -1 ? -1 : index + 1;
+    }
     while (offset < chunk.length && this.#matched) {
       if (this.#advance(chunk[offset++])) return offset;
     }

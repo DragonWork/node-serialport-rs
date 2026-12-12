@@ -74,6 +74,7 @@ class DisconnectedError extends Error {
 
 class SerialPortStream extends Duplex {
   #writing = false;
+  #readBuffer?: Buffer;
   #drains?: Map<Buffer, (port: RuntimePort) => Promise<void>>;
   declare settings: Required<Omit<StreamSettings, 'signal'>> & Pick<StreamSettings, 'signal'>;
   declare opening: boolean;
@@ -264,6 +265,7 @@ class SerialPortStream extends Duplex {
     }
     this.port = undefined;
     this.closing = false;
+    this.#readBuffer = undefined;
     this._readPort = undefined;
     this._readRequested = true;
     const callbacks = this._closeCallbacks.splice(0);
@@ -363,11 +365,19 @@ class SerialPortStream extends Duplex {
     this._readPort = port;
     const request = bindingCall(() => {
       if (port.readChunk) return port.readChunk(length);
-      const buffer = Buffer.allocUnsafe(length);
+      const buffer = this.#readBuffer?.length === length ? this.#readBuffer : Buffer.allocUnsafe(length);
+      this.#readBuffer = undefined;
       return port.read(buffer, 0, length).then(({ bytesRead }) => {
         if (!Number.isInteger(bytesRead) || bytesRead < 0 || bytesRead > buffer.length)
           throw new RangeError('Invalid binding read length');
-        return buffer.subarray(0, bytesRead);
+        const data = buffer.subarray(0, bytesRead);
+        // A retained short reply should not keep the whole high-water mark alive.
+        // Reuse storage only when no view of it has escaped into the stream.
+        if (bytesRead && bytesRead <= 1024 && bytesRead * 4 <= length) {
+          if (this.port === port) this.#readBuffer = buffer;
+          return Buffer.from(data);
+        }
+        return data;
       });
     });
     request.then(
@@ -535,8 +545,8 @@ class SerialPortStream extends Duplex {
 class SerialPort extends SerialPortStream {
   static binding = RustBinding;
   static list = RustBinding.list;
-  constructor(options: PortSettings, callback?: ErrorCallback) {
-    super({ ...options, binding: options?.binding || SerialPort.binding }, callback);
+  constructor({ binding, ...options }: PortSettings, callback?: ErrorCallback) {
+    super({ ...options, binding: binding || SerialPort.binding }, callback);
   }
 }
 

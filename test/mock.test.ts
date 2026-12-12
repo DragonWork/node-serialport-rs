@@ -252,6 +252,18 @@ test('mock reads reject a shadowed range without consuming queued input', async 
   assert.deepEqual(target, Buffer.from([1, 2, 3, 4]));
 });
 
+test('mock reads fill an offset across fragments and preserve the unread suffix', async t => {
+  MockBinding.createPort('/mock/parts', { maxReadSize: 4 });
+  const port = await MockBinding.open({ path: '/mock/parts', baudRate: 9600 });
+  t.after(() => port.close());
+  for (const part of ['ab', 'c', 'def']) port.emitData(part);
+  const target = Buffer.alloc(6, 0x2e);
+  assert.equal((await port.read(target, 1, 5)).bytesRead, 4);
+  assert.equal(target.toString(), '.abcd.');
+  assert.equal((await port.read(target, 2, 4)).bytesRead, 2);
+  assert.equal(target.toString(), '.aefd.');
+});
+
 test('corked stream writes retain order and a closed session cannot echo into its replacement', async t => {
   MockBinding.createPort('/mock/stream', { record: true, echo: true });
   const port = new SerialPortStream({ path: '/mock/stream', baudRate: 9600, autoOpen: false, binding: MockBinding });

@@ -6,6 +6,7 @@
 import { SerialPortStream, type PortSettings } from './stream';
 import { validateOptions, validateBaudRate, validateSetOptions } from './options';
 import { ByteQueue, integer } from './parsers/bytes';
+import { getLength } from './buffers';
 import type {
   BindingOpenOptions,
   CreatePortOptions,
@@ -15,8 +16,6 @@ import type {
   UpdateOptions,
 } from '../public-api';
 
-const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
-const getLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length')!.get!;
 const devices = new Map<string, VirtualDevice>();
 let sequence = 0;
 const nextTick = () => new Promise<void>(resolve => process.nextTick(resolve));
@@ -90,7 +89,7 @@ class VirtualDevice {
   read(buffer: Buffer, offset: number, length: number) {
     const count = Math.min(length, this.maxReadSize, this.#bytes.length);
     if (!count) return 0;
-    const copied = this.#bytes.peek(count).copy(buffer, offset);
+    const copied = this.#bytes.copyTo(buffer, offset, count);
     this.#bytes.discard(copied);
     return copied;
   }
@@ -296,8 +295,8 @@ const MockBinding = {
 class SerialPortMock extends SerialPortStream {
   static binding = MockBinding;
   static list = MockBinding.list;
-  constructor(options: PortSettings, callback?: ErrorCallback) {
-    super({ ...options, binding: options?.binding || MockBinding }, callback);
+  constructor({ binding, ...options }: PortSettings, callback?: ErrorCallback) {
+    super({ ...options, binding: binding || MockBinding }, callback);
   }
 }
 

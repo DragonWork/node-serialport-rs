@@ -3,6 +3,8 @@
 
 'use strict';
 
+import { getLength } from '../buffers';
+
 const EMPTY = Buffer.alloc(0);
 
 // Keep incoming chunks intact; copy only a frame that spans chunk boundaries.
@@ -25,11 +27,26 @@ class ByteQueue {
     const first = this.#chunks[this.#head]!;
     if (first.length - this.#offset >= length) return first.subarray(this.#offset, this.#offset + length);
     const result = Buffer.allocUnsafe(length);
-    let offset = first.copy(result, 0, this.#offset);
-    for (let i = this.#head + 1; offset < length; i++) {
-      offset += this.#chunks[i]!.copy(result, offset, 0, length - offset);
-    }
+    this.copyTo(result, 0, length);
     return result;
+  }
+
+  copyTo(buffer: Buffer, offset: number, length: number) {
+    if (length > this.length || length < 0) throw new RangeError('Invalid byte count');
+    let start = this.#offset;
+    for (let i = this.#head, remaining = length; remaining; i++) {
+      const chunk = this.#chunks[i]!;
+      const size = getLength.call(chunk);
+      const count = Math.min(size - start, remaining);
+      if (count <= 0) throw new RangeError('Buffered chunk changed size');
+      if (count === size) Uint8Array.prototype.set.call(buffer, chunk, offset);
+      else if (chunk.copy(buffer, offset, start, start + count) !== count)
+        throw new RangeError('Incomplete buffer copy');
+      start = 0;
+      offset += count;
+      remaining -= count;
+    }
+    return length;
   }
 
   // Unconsumed data in this chunk starts at headOffset.

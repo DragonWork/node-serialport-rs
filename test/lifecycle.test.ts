@@ -9,7 +9,14 @@ import { once, getEventListeners } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { SerialPortStream, DisconnectedError, RustBinding, type BindingOpenOptions } from '..';
+import {
+  SerialPort,
+  SerialPortMock,
+  SerialPortStream,
+  DisconnectedError,
+  RustBinding,
+  type BindingOpenOptions,
+} from '..';
 import { call, device, deferred, binding as testBinding, portSequence, type TestPort } from './helpers';
 
 function stream(...devices: TestPort[]) {
@@ -28,6 +35,49 @@ test('binding open reports validation failures through its Promise', async () =>
   });
   await assert.rejects(opened, TypeError);
   await assert.rejects(RustBinding.open(Object.assign([], { path: '/invalid', baudRate: 9600 })), TypeError);
+});
+
+test('stream constructors read the binding option once', () => {
+  for (const Port of [SerialPort, SerialPortMock]) {
+    let reads = 0;
+    const port = new Port({
+      path: 'test-device',
+      baudRate: 115200,
+      autoOpen: false,
+      get binding() {
+        reads++;
+        return undefined;
+      },
+    });
+    assert.equal(reads, 1, Port.name);
+    assert.equal(port.settings.binding, Port.binding);
+    port.destroy();
+  }
+});
+
+test('short custom reads share scratch space without overwriting retained replies', async t => {
+  const destinations: Buffer[] = [];
+  const port = stream(
+    device({
+      async read(buffer) {
+        destinations.push(buffer);
+        const bytesRead = [1, 1024, buffer.length, 2, 0][destinations.length - 1];
+        buffer.fill(destinations.length, 0, bytesRead);
+        return { buffer, bytesRead };
+      },
+    }),
+  );
+  t.after(() => port.destroy());
+  await port.openAsync();
+  const frames: Buffer[] = [];
+  const end = once(port, 'end');
+  port.on('data', frame => frames.push(frame));
+  await end;
+  await port.closeAsync();
+  assert.equal(destinations[0], destinations[1]);
+  assert.equal(destinations[1], destinations[2]);
+  assert.notEqual(destinations[2], destinations[3]);
+  assert.deepEqual(frames, [Buffer.alloc(1, 1), Buffer.alloc(1024, 2), Buffer.alloc(65536, 3), Buffer.alloc(2, 4)]);
 });
 
 test('JavaScript parsers can load without a native binary', async () => {

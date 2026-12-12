@@ -34,6 +34,25 @@ for (const [name, SerialPortStream] of implementations) {
     return port;
   }
 
+  test(`${name}: pre-open writes and endOnClose preserve callback and event order`, { timeout: 3000 }, async t => {
+    const events: string[] = [];
+    const output: Buffer[] = [];
+    const port = stream(t, {
+      async write(buffer) {
+        output.push(buffer);
+      },
+    });
+    port.settings.endOnClose = true;
+    for (const event of ['open', 'close', 'end']) port.on(event, () => events.push(event));
+    const first = call(port, 'write', 'µ').then(() => events.push('first'));
+    const last = call(port, 'write', [0, 255]).then(() => events.push('last'));
+    assert.equal(output.length, 0);
+    await Promise.all([call(port, 'open'), first, last]);
+    assert.deepEqual(Buffer.concat(output), Buffer.from([0xc2, 0xb5, 0, 255]));
+    await call(port, 'close');
+    assert.deepEqual(events, ['open', 'first', 'last', 'close', 'end']);
+  });
+
   test(`${name}: set supplies default flags without changing caller options`, async t => {
     const requests: SetOptions[] = [];
     const port = stream(t, {

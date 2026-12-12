@@ -161,6 +161,7 @@ struct Session {
     failed_write: Option<(u32, io::Error)>,
 }
 
+#[derive(Default)]
 pub(crate) struct Control {
     stop: AtomicBool,
     changed: Notify,
@@ -252,16 +253,11 @@ impl NativePort {
                 }
                 CallbackEvent::Event(event) => Ok(Either3::C(event)),
             })?;
-        let control = Arc::new(Control {
-            stop: AtomicBool::new(false),
-            changed: Notify::new(),
-            pending_ops: AtomicUsize::new(0),
-            session: Mutex::default(),
-        });
+        let control = Arc::new(Control::default());
         register_cleanup(env, &control)?;
         let (sender, receiver) = mpsc::channel(MAX_PENDING_OPS + READ_SLOTS);
         let worker_control = Arc::clone(&control);
-        workers::spawn(reactor::run(options, receiver, worker_control, callback))
+        workers::spawn(|worker| reactor::run(options, receiver, worker_control, callback, worker))
             .map_err(|error| Error::from_reason(error.to_string()))?;
         Ok(Self { control, sender })
     }

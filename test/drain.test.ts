@@ -63,6 +63,40 @@ if (process.argv.includes('--drain-gate')) {
     const reopened = await RustBinding.open(options);
     await reopened.close();
   });
+
+  test('unrelated opens progress when all driver drain slots are occupied', { timeout: 10000 }, async t => {
+    const release = () => writeFileSync('release', '');
+    t.after(release);
+    rmSync('release', { force: true });
+    rmSync('entered', { force: true });
+    process.env.SERIALPORT_GATE_DRAIN = '1';
+    const open = async () => {
+      const peer = await pty(t);
+      const port = await RustBinding.open({ path: peer.path, baudRate: 115200 });
+      t.after(() => port.isOpen && port.close());
+      return { port, peer };
+    };
+    // Two physical drains on each of at most four workers. A read on each
+    // connection confirms its reactor has already received the earlier drain.
+    const ports = await Promise.all(Array.from({ length: 8 }, open));
+    const drains = Promise.all(ports.map(({ port }) => port.drain()));
+    drains.catch(() => {});
+    try {
+      await Promise.all(
+        ports.map(async ({ port, peer }) => {
+          const read = port.readChunk(1);
+          await peer.command('write 5a');
+          assert.deepEqual(await read, Buffer.from('Z'));
+        }),
+      );
+      await t.waitFor(() => assert(existsSync('entered')), { timeout: 3000 });
+      const { port } = await open();
+      assert.equal((await port.getBaudRate()).baudRate, 115200);
+    } finally {
+      release();
+      await drains;
+    }
+  });
 } else {
   test('a slow driver drain preserves duplex I/O and exclusive close', { skip: process.platform !== 'linux' }, t => {
     const directory = mkdtempSync(join(tmpdir(), 'serialport-drain-'));

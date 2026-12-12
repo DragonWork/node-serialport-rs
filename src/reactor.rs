@@ -14,7 +14,7 @@ use std::{
 
 use napi::{Status, threadsafe_function::ThreadsafeFunctionCallMode};
 use serialport::{ClearBuffer, SerialPort};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, SemaphorePermit, mpsc};
 
 use crate::{
     Callback, CallbackEvent, Command, Control, NativeEvent, NativeOptions, Operation,
@@ -32,28 +32,53 @@ struct ReadWindow {
     size: usize,
 }
 
-enum PendingDrain {
-    Queue(Pin<Box<tokio::time::Sleep>>),
-    Driver(u32, tokio::task::JoinHandle<io::Result<()>>),
+enum PendingDrain<'a> {
+    Queue(Pin<Box<dyn Future<Output = io::Result<SemaphorePermit<'a>>> + Send + 'a>>),
+    Driver(tokio::task::JoinHandle<io::Result<()>>, SemaphorePermit<'a>),
 }
 
-impl PendingDrain {
-    async fn wait(&mut self) -> Option<NativeEvent> {
-        match self {
-            Self::Queue(timer) => {
-                timer.await;
-                None
+async fn drain_ready<'a>(
+    control: &Control,
+    slots: &'a Semaphore,
+) -> io::Result<SemaphorePermit<'a>> {
+    if with_port(control, |port| crate::platform::output_pending(port))? {
+        let tick = Duration::from_millis(1);
+        let timer = tokio::time::sleep(tick);
+        tokio::pin!(timer);
+        loop {
+            timer.as_mut().await;
+            if !with_port(control, |port| crate::platform::output_pending(port))? {
+                break;
             }
-            Self::Driver(id, task) => Some(
-                match task
-                    .await
-                    .unwrap_or_else(|error| Err(io::Error::other(error)))
-                {
-                    Ok(()) => NativeEvent::new(*id, "ok"),
-                    Err(error) => NativeEvent::error(*id, error),
-                },
-            ),
+            timer.as_mut().reset(tokio::time::Instant::now() + tick);
         }
+    }
+    slots.acquire().await.map_err(io::Error::other)
+}
+
+impl PendingDrain<'_> {
+    async fn wait(&mut self, control: &Control, id: u32) -> io::Result<NativeEvent> {
+        if let Self::Queue(ready) = self {
+            let permit = ready.await?;
+            let task = match with_port(control, |port| port.start_drain()) {
+                Ok(task) => task,
+                Err(error) => return Ok(NativeEvent::error(id, error)),
+            };
+            // Keep the task across select! polls and retain the permit until the driver returns.
+            *self = Self::Driver(task, permit);
+        }
+        let Self::Driver(task, _permit) = self else {
+            unreachable!()
+        };
+        Ok(
+            match task
+                .await
+                .unwrap_or_else(|error| Err(io::Error::other(error)))
+            {
+                Ok(()) => NativeEvent::new(id, "ok"),
+                Err(error) => NativeEvent::error(id, error),
+            },
+        )
     }
 }
 
@@ -99,11 +124,34 @@ impl Drop for Completion {
     }
 }
 
+async fn open_port<T: Send + 'static>(
+    control: &Arc<Control>,
+    slots: &Semaphore,
+    open: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<Option<T>> {
+    let _slot = tokio::select! {
+        biased;
+        _ = control.changed.notified() => return Ok(None),
+        permit = slots.acquire() => permit.map_err(io::Error::other)?,
+    };
+    let control = Arc::clone(control);
+    tokio::task::spawn_blocking(move || {
+        // Closing can race the handoff to the blocking thread.
+        if control.stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        open().map(Some)
+    })
+    .await
+    .map_err(io::Error::other)?
+}
+
 pub(crate) async fn run(
     options: NativeOptions,
     receiver: mpsc::Receiver<Command>,
     control: Arc<Control>,
     callback: Callback,
+    worker: Arc<crate::workers::Worker>,
 ) {
     let mut completion = Completion {
         control,
@@ -112,9 +160,9 @@ pub(crate) async fn run(
     };
     let control = &completion.control;
     let callback = &completion.callback;
-    let opened = tokio::task::spawn_blocking(move || settings::open(&options)).await;
+    let opened = open_port(control, &worker.opens, move || settings::open(&options)).await;
     let result = match opened {
-        Ok(Ok(port)) => {
+        Ok(Some(port)) => {
             control
                 .session
                 .lock()
@@ -128,8 +176,9 @@ pub(crate) async fn run(
                 Ok(())
             } else {
                 let mut drain = None;
-                let result = run_open(receiver, control, callback, &mut drain).await;
-                if let Some(PendingDrain::Driver(_, task)) = drain {
+                let result =
+                    run_open(receiver, control, callback, &worker.drains, &mut drain).await;
+                if let Some(PendingDrain::Driver(task, _permit)) = drain {
                     // Cancel queued work. A running drain must release its handle before close.
                     task.abort();
                     let _ = task.await;
@@ -137,23 +186,21 @@ pub(crate) async fn run(
                 result
             }
         }
-        Ok(Err(error)) => {
-            cold_path();
-            Err(error)
-        }
+        Ok(None) => Ok(()),
         Err(error) => {
             cold_path();
-            Err(io::Error::other(error))
+            Err(error)
         }
     };
     completion.result = Some(result);
 }
 
-async fn run_open(
+async fn run_open<'a>(
     mut receiver: mpsc::Receiver<Command>,
-    control: &Arc<Control>,
+    control: &'a Control,
     callback: &Callback,
-    drain: &mut Option<PendingDrain>,
+    slots: &'a Semaphore,
+    drain: &mut Option<PendingDrain<'a>>,
 ) -> io::Result<()> {
     let mut commands = VecDeque::<Command>::new();
     let mut read = None::<(u32, usize)>;
@@ -183,22 +230,10 @@ async fn run_open(
                     NativeEvent::new(command.id, "ok")
                 }
                 Operation::Drain => {
-                    if drain.is_some() {
-                        break;
+                    if drain.is_none() {
+                        *drain = Some(PendingDrain::Queue(Box::pin(drain_ready(control, slots))));
                     }
-                    if with_port(control, |port| crate::platform::output_pending(port))? {
-                        *drain = Some(PendingDrain::Queue(Box::pin(tokio::time::sleep(
-                            Duration::from_millis(1),
-                        ))));
-                        break;
-                    }
-                    match with_port(control, |port| port.start_drain()) {
-                        Ok(task) => {
-                            *drain = Some(PendingDrain::Driver(command.id, task));
-                            break;
-                        }
-                        Err(error) => NativeEvent::error(command.id, error),
-                    }
+                    break;
                 }
                 _ => with_port(control, |port| operation(port, command))
                     .unwrap_or_else(|error| NativeEvent::error(command.id, error)),
@@ -225,10 +260,9 @@ async fn run_open(
         tokio::select! {
             biased;
             _ = control.changed.notified() => {},
-            event = async { drain.as_mut().unwrap().wait().await }, if drain.is_some() => {
+            event = async { drain.as_mut().unwrap().wait(control, commands[0].id).await }, if drain.is_some() => {
                 *drain = None;
-                if let Some(event) = event
-                    && !finish_command(&mut commands, control, callback, event) {
+                if !finish_command(&mut commands, control, callback, event?) {
                     return Ok(());
                 }
             },
@@ -482,4 +516,22 @@ fn operation(port: &mut SerialStream, command: &Command) -> io::Result<NativeEve
         }
     }
     Ok(event)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn canceled_open_leaves_the_queue_without_touching_the_device() {
+        let control = Arc::new(Control::default());
+        let slots = Semaphore::new(0);
+        let mut open = std::pin::pin!(open_port(&control, &slots, || -> io::Result<()> {
+            panic!("canceled open reached the driver")
+        }));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(open.as_mut().poll(&mut cx).is_pending());
+        control.stop();
+        assert!(matches!(open.as_mut().poll(&mut cx), Poll::Ready(Ok(None))));
+    }
 }

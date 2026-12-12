@@ -11,21 +11,29 @@ use std::{
     },
 };
 
-use tokio::{runtime::Handle, sync::Notify};
+use tokio::{
+    runtime::Handle,
+    sync::{Notify, Semaphore},
+};
 
 const MAX_WORKERS: usize = 4;
+const OPEN_SLOTS: usize = 2;
+const DRAIN_SLOTS: usize = 2;
 
-struct Worker {
+pub(crate) struct Worker {
     handle: Handle,
     ports: AtomicUsize,
     stopped: Arc<Notify>,
+    pub(crate) opens: Semaphore,
+    pub(crate) drains: Semaphore,
 }
 
 impl Worker {
     fn start() -> io::Result<Arc<Self>> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
-            .max_blocking_threads(2)
+            // A stalled physical drain must leave capacity for unrelated opens.
+            .max_blocking_threads(OPEN_SLOTS + DRAIN_SLOTS)
             .thread_name("serialport-block")
             .build()?;
         let handle = runtime.handle().clone();
@@ -38,6 +46,8 @@ impl Worker {
             handle,
             ports: AtomicUsize::new(0),
             stopped,
+            opens: Semaphore::new(OPEN_SLOTS),
+            drains: Semaphore::new(DRAIN_SLOTS),
         }))
     }
 }
@@ -91,12 +101,16 @@ fn acquire() -> io::Result<Arc<Worker>> {
     Ok(worker)
 }
 
-pub(crate) fn spawn(task: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
+pub(crate) fn spawn<F>(start: impl FnOnce(Arc<Worker>) -> F) -> io::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let lease = DropGuard::new(acquire()?, |worker| {
         // This count only guides worker selection.
         worker.ports.fetch_sub(1, Ordering::Relaxed);
     });
     let handle = lease.handle.clone();
+    let task = start(Arc::clone(&lease));
     handle.spawn(async move {
         task.await;
         drop(lease);

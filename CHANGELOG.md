@@ -1,5 +1,27 @@
 # Changelog
 
+## What's Changed in v1.3.0 (2026-12-12)
+
+* refactor(windows): simplify FTDI channel suffix handling by @DragonWork
+* fix(unix): keep drains pending after an interrupted queue probe by @DragonWork
+* test: wait for serial progress and use virtual time for timeouts by @DragonWork
+* fix(release): retry interrupted downloads and honor Retry-After by @DragonWork
+* ci: retry failed runs when macOS jobs never get a runner by @DragonWork
+* build: refresh public declarations before checking types by @DragonWork
+* fix(binding): honor buffer length consistently across write paths by @DragonWork
+* perf(parsers): skip queue work for contiguous frames and single-byte delimiters by @DragonWork
+* test(bench): detect failed echo helpers and missing parser output by @DragonWork
+* fix(reactor): isolate device opens from stalled drains and cancel queued opens by @DragonWork
+* fix(parsers): snapshot shared SLIP payloads before counting escapes by @DragonWork
+* fix(binding): guard reentrant writes and read vector entries once by @DragonWork
+* perf(stream): reuse short read buffers and copy mock fragments directly by @DragonWork
+* chore(deps): update Node types and allow compatible npm dev upgrades by @DragonWork
+* build(deps): raise minimum Rust dependency versions by @DragonWork
+* docs: sync third-party notices with Cargo.lock by @DragonWork
+* docs: add package and CI badges to the README by @DragonWork
+
+**Full Changelog**: https://github.com/DragonWork/node-serialport-rs/compare/v1.2.1...v1.3.0
+
 ## What's Changed in v1.2.1 (2026-12-10)
 
 * fix(release): wait for public npm tarballs by @DragonWork

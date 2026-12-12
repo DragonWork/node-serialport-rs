@@ -426,6 +426,31 @@ test('vectored write rejects when an array getter closes the port reentrantly', 
   await closePromise;
 });
 
+test('writes reserve the writer before invoking getters and read each input once', { timeout: 5000 }, async t => {
+  const peer = await pty(t);
+  const port = await RustBinding.open({ path: peer.path, baudRate: 115200 });
+  t.after(() => port.isOpen && port.close());
+  const nested: Promise<void>[] = [];
+  const inputs = [Buffer.from('x')];
+  Object.defineProperty(inputs, 0, {
+    get() {
+      nested.push(assert.rejects(port.write(Buffer.from('!')), /Write already pending/));
+      return Buffer.from('A');
+    },
+  });
+  await port.writev(inputs);
+  const second = Object.defineProperty(Buffer.from('B'), 'length', {
+    get() {
+      nested.push(assert.rejects(port.writev(inputs), /Write already pending/));
+      return 1;
+    },
+  });
+  await port.write(second);
+  await Promise.all(nested);
+  assert.equal(nested.length, 2);
+  assert.equal(await peer.command('read 2'), '4142');
+});
+
 test('vectored writes preserve immutable inputs across the native byte limit', { timeout: 5000 }, async t => {
   const terminal = await pty(t);
   const port = await RustBinding.open({ path: terminal.path, baudRate: 115200 });
@@ -513,14 +538,11 @@ test(
       const parts: Buffer[] = Array(8).fill(Buffer.from('x'));
       const view = Buffer.from(store);
       parts[0] = view;
-      let reads = 0;
-      Object.defineProperty(parts, 7, {
+      parts[7] = Object.defineProperty(Buffer.from('!'), 'length', {
         get() {
-          if (++reads === 2) {
-            store.resize(size);
-            new Uint8Array(store).fill(0x41);
-          }
-          return Buffer.from('!');
+          store.resize(size);
+          new Uint8Array(store).fill(0x41);
+          return 1;
         },
       });
       const written = port.writev(parts).then(() => port.write(Buffer.from('.')));

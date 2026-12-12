@@ -67,7 +67,6 @@ class BindingPort {
   declare _streaming: boolean;
   declare _readBytes: number;
   declare _readSlots: number;
-  declare _writing: boolean;
   declare _closing: boolean;
   declare _finished: boolean;
   declare _failure: Error | null;
@@ -91,7 +90,6 @@ class BindingPort {
     this._streaming = false;
     this._readBytes = 0;
     this._readSlots = 0;
-    this._writing = false;
     this._closing = false;
     this._finished = false;
     this._failure = null;
@@ -343,15 +341,14 @@ class BindingPort {
 
   async write(buffer: Buffer): Promise<void> {
     if (!Buffer.isBuffer(buffer)) throw new TypeError('buffer must be a Buffer');
-    const length = buffer.length;
-    buffer = writeView(buffer, length);
-    if (length > CHUNK_SIZE) return this.writev([buffer]);
-    if (!this.isOpen || this._closing) throw canceled();
-    if (this._writing) throw new Error('Write already pending');
-    this._writing = true;
+    if (this._writePromise) throw new Error('Write already pending');
+    this._writePromise = RESOLVED;
     try {
-      this._writePromise = RESOLVED;
-      if (length) {
+      const length = buffer.length;
+      buffer = writeView(buffer, length);
+      if (!this.isOpen || this._closing) throw canceled();
+      if (length > CHUNK_SIZE) this._writePromise = this.#writeBatches([buffer]);
+      else if (length) {
         if (this._pending.size >= 64) throw new Error('Too many pending serial operations');
         const id = this._id();
         this._ordered++;
@@ -372,42 +369,53 @@ class BindingPort {
       await this._writePromise;
     } finally {
       this._writePromise = undefined;
-      this._writing = false;
     }
   }
 
   async writev(buffers: readonly Buffer[]): Promise<void> {
-    if (!Array.isArray(buffers) || !buffers.every(Buffer.isBuffer)) throw new TypeError('Expected an array of Buffers');
-    if (!this.isOpen || this._closing) throw canceled();
-    if (this._writing) throw new Error('Write already pending');
-    this._writing = true;
-    this._writePromise = (async () => {
-      let batch: Buffer[] = [];
-      let size = 0;
-      for (const input of buffers) {
-        const length = input.length;
-        const buffer = writeView(input, length);
-        for (let offset = 0; offset < length;) {
-          const count = Math.min(length - offset, CHUNK_SIZE - size);
-          batch.push(count === length ? buffer : buffer.subarray(offset, offset + count));
-          offset += count;
-          size += count;
-          if (size === CHUNK_SIZE || batch.length === 1024) {
-            await this._request(batch.length === 1 ? 'write' : 'writev', size, batch.length === 1 ? batch[0] : batch);
-            batch = [];
-            size = 0;
-          }
-        }
-      }
-      if (size)
-        await this._request(batch.length === 1 ? 'write' : 'writev', size, batch.length === 1 ? batch[0] : batch);
-    })();
+    if (!Array.isArray(buffers)) throw new TypeError('Expected an array of Buffers');
+    if (this._writePromise) throw new Error('Write already pending');
+    // Reserve the writer before an array getter can submit a nested write.
+    this._writePromise = RESOLVED;
     try {
+      // Validate the entire vector before sending anything. Read each slot once.
+      const inputs: Buffer[] = [];
+      for (let i = 0, count = buffers.length; i < count; i++) {
+        const input = buffers[i];
+        if (!Buffer.isBuffer(input)) throw new TypeError('Expected an array of Buffers');
+        inputs.push(input);
+      }
+      if (!this.isOpen || this._closing) throw canceled();
+      this._writePromise = this.#writeBatches(inputs);
       await this._writePromise;
     } finally {
       this._writePromise = undefined;
-      this._writing = false;
     }
+  }
+
+  async #writeBatches(buffers: readonly Buffer[]) {
+    let batch: Buffer[] = [];
+    let size = 0;
+    for (const input of buffers) {
+      const length = input.length;
+      const buffer = writeView(input, length);
+      for (let offset = 0; offset < length;) {
+        const count = Math.min(length - offset, CHUNK_SIZE - size);
+        batch.push(count === length ? buffer : buffer.subarray(offset, offset + count));
+        offset += count;
+        size += count;
+        if (size === CHUNK_SIZE || batch.length === 1024) {
+          await this.#submitBatch(batch, size);
+          batch = [];
+          size = 0;
+        }
+      }
+    }
+    if (size) await this.#submitBatch(batch, size);
+  }
+
+  #submitBatch(batch: Buffer[], size: number) {
+    return batch.length === 1 ? this._request('write', size, batch[0]) : this._request('writev', size, batch);
   }
 
   async update(options: UpdateOptions) {
@@ -434,6 +442,8 @@ class BindingPort {
     await this._request('flush');
   }
   async drain() {
+    // A getter can request a drain before the write has submitted its first batch.
+    if (this._writePromise === RESOLVED) await RESOLVED;
     if (this._writePromise) await this._writePromise;
     await this._request('drain');
   }

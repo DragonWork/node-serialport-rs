@@ -10,7 +10,7 @@ import { constants } from 'node:os';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SerialPort, RustBinding, BindingsError } from '..';
-import { pty, call } from './helpers';
+import { pty, call, receiveBytes } from './helpers';
 
 test('discovery returns the complete metadata shape without opening ports', async () => {
   const ports = await RustBinding.list();
@@ -115,9 +115,11 @@ test('binary duplex transfers and Promise continuations', { timeout: 5000 }, asy
   t.after(() => port.destroy());
   await call(port, 'open');
   const expected = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
-  const received = once(port, 'data');
-  await terminal.command(`write ${expected.toString('hex')}`);
-  assert.deepEqual((await received)[0], expected);
+  const [received] = await Promise.all([
+    receiveBytes(port, expected.length),
+    terminal.command(`write ${expected.toString('hex')}`),
+  ]);
+  assert.deepEqual(received, expected);
   await call(port, 'write', expected);
   assert.equal(await terminal.command('read 256'), expected.toString('hex'));
   await call(port, 'drain');
@@ -439,9 +441,8 @@ test('queued write before open and sequential reopen', { timeout: 5000 }, async 
   assert.equal(await terminal.command('read 4'), '000a0dff');
   await call(port, 'close');
   await call(port, 'open');
-  const received = once(port, 'data');
-  await terminal.command('write abcd');
-  assert.equal((await received)[0].toString('hex'), 'abcd');
+  const [received] = await Promise.all([receiveBytes(port, 2), terminal.command('write abcd')]);
+  assert.equal(received.toString('hex'), 'abcd');
   await call(port, 'close');
 });
 

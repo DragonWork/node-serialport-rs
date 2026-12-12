@@ -10,7 +10,6 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
-import { setTimeout as delay } from 'node:timers/promises';
 import { SerialPort } from '..';
 const { RustBinding } = require('../lib/binding') as typeof import('../ts/lib/binding');
 import { pty, call, deferred } from './helpers';
@@ -106,7 +105,7 @@ test('a stalled pipe bounds read-ahead and resumes every byte in order', { timeo
   written.catch(() => {});
   await paused;
   const stalledAt = received;
-  await delay(50);
+  await t.waitFor(() => assert(port.readableLength >= port.readableHighWaterMark), { timeout: 3000 });
   assert.equal(received, stalledAt, 'A returned data listener must not bypass pipe backpressure');
   assert(port.readableLength <= 8192, `Buffered ${port.readableLength} bytes`);
   resume();

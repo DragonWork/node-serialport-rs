@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { call, device, binding, pty, type TestPort } from './helpers';
+import { call, device, binding, pty, receiveBytes, type TestPort } from './helpers';
 import { RustBinding, SerialPortStream as CurrentStream, type SetOptions } from '..';
 
 const implementations: [string, typeof CurrentStream][] = [['serialport-rs', CurrentStream]];
@@ -188,9 +188,8 @@ for (const operation of ['read', 'write']) {
       const replacement = await pty(t);
       port.settings.path = replacement.path;
       await call(port, 'open');
-      const data = once(port, 'data');
-      await replacement.command('write abcd');
-      assert.equal((await data)[0].toString('hex'), 'abcd');
+      const [data] = await Promise.all([receiveBytes(port, 2), replacement.command('write abcd')]);
+      assert.equal(data.toString('hex'), 'abcd');
       await call(port, 'close');
       assert.equal(closes, 2);
     },

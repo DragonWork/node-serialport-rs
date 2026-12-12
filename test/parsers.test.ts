@@ -428,7 +428,8 @@ test('space packets expose the header and secondary fields without recursive par
   assert.equal(count, 10000);
 });
 
-test('timeout parser emits bounded frames, flushes the tail, and has no timer after destroy', async () => {
+test('timeout parser emits bounded frames, flushes the tail, and has no timer after destroy', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const output = await parse(new InterByteTimeoutParser({ interval: 10, maxBufferSize: 3 }), [
     Buffer.from('ab'),
     Buffer.from('cdefg'),
@@ -442,10 +443,13 @@ test('timeout parser emits bounded frames, flushes the tail, and has no timer af
   parser.on('data', chunk => received.push(chunk));
   const data = once(parser, 'data');
   parser.write('first');
+  t.mock.timers.tick(10);
   await data;
   parser.write('discard');
+  const emit = t.mock.method(parser, 'emitPacket');
   parser.destroy();
-  await new Promise(resolve => setTimeout(resolve, 30));
+  t.mock.timers.tick(30);
+  assert.equal(emit.mock.callCount(), 0);
   assert.deepEqual(
     received.map(buffer => buffer.toString()),
     ['first'],

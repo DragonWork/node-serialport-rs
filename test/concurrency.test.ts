@@ -13,7 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { SerialPort } from '..';
 import type { NativeHandle } from '../ts/lib/native';
 const { RustBinding } = require('../lib/binding') as typeof import('../ts/lib/binding');
-import { pty, call } from './helpers';
+import { pty, call, receiveBytes } from './helpers';
 const { isSharedArrayBuffer } = types;
 
 test('drains recover after a write hits the pending request limit', { timeout: 5000 }, async t => {
@@ -89,9 +89,11 @@ test('eight concurrent ports make independent progress while one writer stalls',
   await Promise.all(
     ports.slice(1).map(async (port, index) => {
       const expected = Buffer.from(`port-${index}`);
-      const data = once(port, 'data');
-      await terminals[index + 1].command(`write ${expected.toString('hex')}`);
-      assert.deepEqual((await data)[0], expected);
+      const [data] = await Promise.all([
+        receiveBytes(port, expected.length),
+        terminals[index + 1].command(`write ${expected.toString('hex')}`),
+      ]);
+      assert.deepEqual(data, expected);
       await call(port, 'write', expected);
       assert.equal(await terminals[index + 1].command(`read ${expected.length}`), expected.toString('hex'));
     }),
@@ -598,8 +600,8 @@ test('stream read-ahead is bounded while paused and resumes without losing bytes
   // Cleanup can terminate the helper if an earlier assertion fails.
   written.catch(() => {});
   await readable;
-  await delay(100);
-  assert(port.readableLength > 0 && port.readableLength <= 8192, `Buffered ${port.readableLength} bytes`);
+  await t.waitFor(() => assert(port.readableLength >= port.readableHighWaterMark), { timeout: 3000 });
+  assert(port.readableLength <= 8192, `Buffered ${port.readableLength} bytes`);
   const received = new Promise(resolve => {
     const chunks: Buffer[] = [];
     let length = 0;

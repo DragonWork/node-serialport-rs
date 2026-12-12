@@ -25,9 +25,8 @@ if (process.argv.includes('--drain-gate')) {
       await other.close();
     });
     process.env.SERIALPORT_GATE_DRAIN = '1';
-    async function entered() {
-      while (!existsSync('entered')) await delay(1);
-    }
+    const entered = () =>
+      t.waitFor(() => assert(existsSync('entered'), 'Driver did not enter tcdrain'), { timeout: 3000 });
 
     const drained = port.drain();
     await entered();

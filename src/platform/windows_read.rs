@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(buffer.filled(), b"reply");
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(start_paused = true)]
     async fn repeated_empty_completions_never_become_eof() {
         let mut state = ReadState::default();
         let mut reader = Reader::new(
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(buffer.filled(), b"reply");
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(start_paused = true)]
     async fn a_driver_returning_only_empty_reads_cannot_spin() {
         let mut state = ReadState::default();
         let mut reader = Reader {

@@ -5,7 +5,8 @@
 
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { once } from 'node:events';
+import { on } from 'node:events';
+import type { Readable } from 'node:stream';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
@@ -18,30 +19,55 @@ type CallbackResult<M> = M extends 'get' ? PortStatus : M extends 'getBaudRate' 
 
 async function pty(t: TestContext) {
   const child = spawn(join(__dirname, '../target/debug/examples/pty'), { stdio: ['pipe', 'pipe', 'pipe'] });
+  const closed = new Promise<number | null>(resolve => child.once('close', resolve));
+  t.after(async () => {
+    child.kill();
+    await closed;
+  });
+  let failure: Error | undefined;
+  const failed = (error: Error) => {
+    failure ??= error;
+    child.kill();
+  };
+  child.on('error', failed);
+  child.stdin.on('error', failed);
   let stderr = '';
   child.stderr.on('data', data => {
     stderr += data;
   });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const first = await lines.next();
-  if (first.done) throw new Error(`PTY helper failed: ${stderr}`);
-  t.after(() => {
-    child.kill();
-  });
+  async function response(operation: string) {
+    const line = await lines.next();
+    if (!line.done) return line.value;
+    const code = await closed;
+    throw failure ?? new Error(`PTY helper exited during ${operation} (${code}): ${stderr}`);
+  }
+  const path = await response('startup');
   return {
-    path: first.value,
+    path,
     async command(command: string) {
       child.stdin.write(`${command}\n`);
-      const line = await lines.next();
-      if (line.done) throw new Error(`PTY helper exited: ${stderr}`);
-      return line.value;
+      return response(command.split(' ', 1)[0]);
     },
     async hangup() {
-      const exited = once(child, 'exit');
       child.stdin.write('hangup\n');
-      await exited;
+      const code = await closed;
+      if (failure) throw failure;
+      assert.equal(code, 0, stderr);
     },
   };
+}
+
+// A PTY write may arrive in several data events, even for a short payload.
+export async function receiveBytes(port: Readable, length: number) {
+  const chunks: Buffer[] = [];
+  let received = 0;
+  for await (const [chunk] of on(port, 'data', { close: ['close'] })) {
+    chunks.push(chunk);
+    received += chunk.length;
+    if (received >= length) return Buffer.concat(chunks);
+  }
+  throw new Error(`Port closed after ${received} of ${length} bytes`);
 }
 
 function call<M extends CallbackMethod>(port: CallbackPort, method: M, ...args: unknown[]): Promise<CallbackResult<M>> {

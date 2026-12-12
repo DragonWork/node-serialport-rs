@@ -6,7 +6,35 @@ use mio_serial::{SerialPort, SerialStream};
 #[cfg(unix)]
 use std::io::{self, BufRead, Read, Write};
 #[cfg(unix)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+fn transfer(
+    length: usize,
+    stalled: io::ErrorKind,
+    mut attempt: impl FnMut(usize) -> io::Result<usize>,
+) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut offset = 0;
+    while offset < length {
+        match attempt(offset) {
+            Ok(0) => return Err(stalled.into()),
+            Ok(count) => offset += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(error),
+        }
+        if offset < length && Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("PTY transferred {offset} of {length} bytes"),
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[cfg(unix)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,40 +57,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|i| u8::from_str_radix(&value[i..i + 2], 16))
                     .collect();
                 let bytes = bytes?;
-                let mut offset = 0;
-                while offset < bytes.len() {
-                    match master.write(&bytes[offset..]) {
-                        Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
-                        Ok(count) => offset += count,
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(1))
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
+                transfer(bytes.len(), io::ErrorKind::WriteZero, |offset| {
+                    master.write(&bytes[offset..])
+                })?;
                 println!("ok");
             }
             "read" => {
                 let mut bytes = vec![0; value.parse::<usize>()?];
-                let deadline = std::time::Instant::now() + Duration::from_secs(5);
-                let mut offset = 0;
-                while offset < bytes.len() {
-                    match master.read(&mut bytes[offset..]) {
-                        Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
-                        Ok(count) => offset += count,
-                        Err(error)
-                            if error.kind() == io::ErrorKind::WouldBlock
-                                && std::time::Instant::now() < deadline =>
-                        {
-                            std::thread::sleep(Duration::from_millis(1))
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
+                transfer(bytes.len(), io::ErrorKind::UnexpectedEof, |offset| {
+                    master.read(&mut bytes[offset..])
+                })?;
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let mut line = Vec::with_capacity(bytes.len() * 2 + 1);
                 for byte in bytes {
-                    print!("{byte:02x}");
+                    line.push(HEX[usize::from(byte >> 4)]);
+                    line.push(HEX[usize::from(byte & 15)]);
                 }
-                println!();
+                line.push(b'\n');
+                io::stdout().write_all(&line)?;
             }
             "hangup" => break,
             _ => return Err("Unknown command".into()),

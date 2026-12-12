@@ -200,6 +200,25 @@ test('authentication and server errors cannot be mistaken for absent releases', 
   await assert.rejects(jsonResponse('https://example.invalid/release', {}, true), /HTTP 403/);
 });
 
+test('release reads recover from throttling and interrupted bodies without replaying mutations', async t => {
+  const url = 'https://example.invalid/release';
+  const delays: number[] = [];
+  const wait = (ms: number) => delays.push(ms);
+  const responses = [
+    new Response(null, { status: 429, headers: { 'Retry-After': '5' } }),
+    new Response(new ReadableStream({ start: controller => controller.error(new TypeError('connection reset')) })),
+    Response.json({ id: 7 }),
+  ];
+  const fetch = t.mock.method(global, 'fetch', async () => responses.shift() ?? new Response(null, { status: 503 }));
+  assert.deepEqual(await jsonResponse(url, {}, false, wait), { id: 7 });
+  assert.deepEqual(delays, [5000, 2000]);
+  await assert.rejects(jsonResponse(url, { method: 'POST' }, false, wait), /HTTP 503/);
+  assert.equal(fetch.mock.callCount(), 4);
+  await assert.rejects(jsonResponse(url, {}, false, wait), /HTTP 503/);
+  assert.deepEqual(delays, [5000, 2000, 1000, 2000, 4000]);
+  assert.equal(fetch.mock.callCount(), 8);
+});
+
 test('draft lookup and annotated tag resolution support publication retries', async t => {
   const responses = new Map([
     ['git/ref/tags/v1.2.3', { object: { type: 'tag', sha: 'tag-object' } }],

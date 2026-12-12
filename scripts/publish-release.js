@@ -77,28 +77,37 @@ async function publishRelease(meta, api, wait = sleep) {
   if (release.draft) await api.publishDraft(release);
 }
 
-async function request(url, options = {}, missing = false) {
+async function request(url, options, missing, read, wait = sleep) {
   const method = options.method || 'GET';
   for (let attempt = 0; ; attempt++) {
+    const retry = method === 'GET' && attempt < 3;
+    let delay = 1000 * 2 ** attempt;
     let response;
     try {
       response = await fetch(url, { ...options, signal: AbortSignal.timeout(30000) });
+      // The connection can fail after the headers arrive. Read inside the retry boundary.
+      if (response.ok) return await read(response);
     } catch (error) {
-      if (method !== 'GET' || attempt === 3) throw error;
+      if (!retry || error instanceof SyntaxError) throw error;
+      await wait(delay);
+      continue;
     }
-    if (response) {
-      if (response.ok) return response;
-      if (missing && response.status === 404) return null;
-      if (method !== 'GET' || attempt === 3 || (response.status < 500 && ![404, 429].includes(response.status)))
-        throw new Error(`${method} ${url}: HTTP ${response.status}`);
+    await response.body?.cancel();
+    if (missing && response.status === 404) return null;
+    const error = new Error(`${method} ${url}: HTTP ${response.status}`);
+    if (!retry || (response.status < 500 && ![404, 408, 429].includes(response.status))) throw error;
+    const after = response.headers.get('retry-after');
+    if (after) {
+      const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+      if (ms > 60000) throw error;
+      if (Number.isFinite(ms)) delay = Math.max(delay, ms);
     }
-    await sleep(1000 * 2 ** attempt);
+    await wait(delay);
   }
 }
 
-async function jsonResponse(url, options = {}, missing = false) {
-  const response = await request(url, options, missing);
-  return response ? response.json() : null;
+function jsonResponse(url, options = {}, missing = false, wait) {
+  return request(url, options, missing, response => response.json(), wait);
 }
 
 function liveApi(meta, archive, repository, token) {
@@ -141,9 +150,8 @@ function liveApi(meta, archive, repository, token) {
       const url = new URL(entry.dist.tarball);
       assert.equal(url.origin, 'https://registry.npmjs.org');
       url.searchParams.set('verify', Date.now());
-      const response = await request(url, { cache: 'no-store' }, true);
-      if (!response) return false;
-      const bytes = await response.arrayBuffer();
+      const bytes = await request(url, { cache: 'no-store' }, true, response => response.arrayBuffer());
+      if (!bytes) return false;
       assert.equal(
         'sha512-' + createHash('sha512').update(Buffer.from(bytes)).digest('base64'),
         pkg.integrity,

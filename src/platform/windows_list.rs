@@ -82,11 +82,10 @@ fn usb_identity(id: &str) -> Option<UsbIdentity<'_>> {
     // Prefer a matching USB parent's authoritative serial. For FTDI fallback
     // metadata, treat a trailing A as the channel suffix.
     let serial = if ftdi {
-        let value = fields.next()?;
-        value
-            .strip_suffix('A')
-            .filter(|value| !value.is_empty())
-            .unwrap_or(value)
+        match fields.next()? {
+            "A" => "A",
+            value => value.trim_suffix('A'),
+        }
     } else {
         instance
     };
@@ -203,6 +202,8 @@ mod tests {
                 None,
                 "A702TB52",
             ),
+            (r"FTDIBUS\VID_0403+PID_6001+A\0000", None, "A"),
+            (r"FTDIBUS\VID_0403+PID_6001+ABAA\0000", None, "ABA"),
         ] {
             let mut port = PortInfo::default();
             Metadata {

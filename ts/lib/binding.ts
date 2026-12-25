@@ -3,7 +3,7 @@
 
 'use strict';
 
-import { getLength, localBuffer } from './buffers';
+import { getLength, localBuffer, writeSlice, writeView } from './buffers';
 import { modemOptions, validateRustOptions, validateBaudRate, validateSetOptions } from './options';
 import type {
   RustOpenOptions,
@@ -17,6 +17,7 @@ import type { NativeAddon, NativeHandle, NativeEvent, ControlOperation } from '.
 let native: NativeAddon | undefined;
 const loadNative = (): NativeAddon => (native ??= (require('./native') as typeof import('./native')).loadNative());
 const CHUNK_SIZE = 64 * 1024;
+const MAX_WRITE_BUFFERS = 1024;
 const PACKED_WRITE_SIZE = 4096;
 const READ_SLOTS = 32;
 const RESOLVED = Promise.resolve();
@@ -38,14 +39,6 @@ class BindingsError extends Error {
 
 function canceled(message = 'Port is closed') {
   return new BindingsError(message, { canceled: true });
-}
-
-// N-API sees the intrinsic view length even if JavaScript shadows .length.
-function writeView(buffer: Buffer, length: number): Buffer {
-  const actual = getLength.call(buffer);
-  if (length === actual) return buffer;
-  if (!Number.isSafeInteger(length) || length < 0 || length > actual) throw new RangeError('Invalid write length');
-  return buffer.subarray(0, length);
 }
 
 interface Pending {
@@ -381,33 +374,45 @@ class BindingPort {
     // Reserve the writer before an array getter can submit a nested write.
     this._writePromise = RESOLVED;
     try {
-      // Validate the entire vector before sending anything. Read each slot once.
+      // Check every view before a full batch can reach the device.
       const inputs: Buffer[] = [];
       for (let i = 0, count = buffers.length; i < count; i++) {
         const input = buffers[i];
         if (!Buffer.isBuffer(input)) throw new TypeError('Expected an array of Buffers');
-        inputs.push(input);
+        inputs.push(writeView(input, input.length));
       }
       if (!this.isOpen || this._closing) throw canceled();
-      this._writePromise = this.#writeBatches(inputs);
+      this._writePromise = this.#submitVector(inputs);
       await this._writePromise;
     } finally {
       this._writePromise = undefined;
     }
   }
 
+  #submitVector(buffers: Buffer[]) {
+    if (buffers.length > MAX_WRITE_BUFFERS) return this.#writeBatches(buffers);
+    // A later getter may have resized an earlier view. Use the actual lengths
+    // to decide whether we can submit the validated array as a single batch.
+    let size = 0;
+    for (const buffer of buffers) {
+      const length = getLength.call(buffer);
+      if (!length || size + length > CHUNK_SIZE) return this.#writeBatches(buffers);
+      size += length;
+    }
+    return size ? this.#submitBatch(buffers, size) : RESOLVED;
+  }
+
   async #writeBatches(buffers: readonly Buffer[]) {
     let batch: Buffer[] = [];
     let size = 0;
-    for (const input of buffers) {
-      const length = input.length;
-      const buffer = writeView(input, length);
+    for (const buffer of buffers) {
+      const length = getLength.call(buffer);
       for (let offset = 0; offset < length;) {
         const count = Math.min(length - offset, CHUNK_SIZE - size);
-        batch.push(count === length ? buffer : buffer.subarray(offset, offset + count));
+        batch.push(count === length ? buffer : writeSlice(buffer, offset, count));
         offset += count;
         size += count;
-        if (size === CHUNK_SIZE || batch.length === 1024) {
+        if (size === CHUNK_SIZE || batch.length === MAX_WRITE_BUFFERS) {
           await this.#submitBatch(batch, size);
           batch = [];
           size = 0;

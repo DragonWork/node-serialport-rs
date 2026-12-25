@@ -486,12 +486,39 @@ test('vectored writes preserve immutable inputs across the native byte limit', {
   assert.equal(parts[2].length, 32 * 1024);
 });
 
+test('writes validate all lengths before submitting the first native batch', { timeout: 5000 }, async t => {
+  const peer = await pty(t);
+  const port = await RustBinding.open({ path: peer.path, baudRate: 115200 });
+  t.after(() => port.isOpen && port.close());
+  const scalar = t.mock.method(port._native!, 'write', () => true);
+  const vector = t.mock.method(port._native!, 'writev', () => true);
+  const invalid = Object.defineProperty(Buffer.alloc(1), 'length', { value: 2 });
+  await assert.rejects(port.writev([...Array(1024).fill(Buffer.from('x')), invalid]), RangeError);
+  await assert.rejects(port.writev([Buffer.alloc(32768), Buffer.alloc(32768), invalid]), RangeError);
+  assert.equal(scalar.mock.callCount(), 0);
+  assert.equal(vector.mock.callCount(), 0);
+
+  let reads = 0;
+  const large = Object.defineProperty(Buffer.alloc(65537), 'length', {
+    get() {
+      assert.equal(++reads, 1);
+      return 65537;
+    },
+  });
+  await port.write(large);
+  assert.equal(scalar.mock.callCount(), 2);
+});
+
 test('scalar and vectored writes respect a shadowed Buffer length', { timeout: 5000 }, async t => {
   const terminal = await pty(t);
   const port = await RustBinding.open({ path: terminal.path, baudRate: 115200 });
   t.after(() => port.isOpen && port.close());
-  const buffer = Buffer.from('prefix unused');
-  Object.defineProperty(buffer, 'length', { value: 6 });
+  const buffer = Buffer.from('ignore prefix unused').subarray(7);
+  Object.defineProperties(buffer, {
+    length: { value: 6 },
+    byteOffset: { value: 0 },
+    buffer: { value: new ArrayBuffer(16) },
+  });
   await port.write(buffer);
   await port.writev([buffer, Buffer.from('!')]);
   assert.equal(await terminal.command('read 13'), Buffer.from('prefixprefix!').toString('hex'));
@@ -555,8 +582,8 @@ test(
     const terminal = await pty(t);
     const port = await RustBinding.open({ path: terminal.path, baudRate: 115200 });
     t.after(() => port.isOpen && port.close());
-    const maxByteLength = 32 * 1024;
-    for (const size of [1, maxByteLength]) {
+    const maxByteLength = 64 * 1024 + 1;
+    for (const size of [1, 32 * 1024, maxByteLength]) {
       const store = new ArrayBuffer(4, { maxByteLength });
       const parts: Buffer[] = Array(8).fill(Buffer.from('x'));
       const view = Buffer.from(store);
@@ -631,6 +658,13 @@ test('shared memory is snapshotted before native writes borrow it', { timeout: 5
     return nativeWrite.call(this, id, buffer, inline);
   };
   Object.defineProperty(shared, 'buffer', { value: new ArrayBuffer(256) });
+  let reads = 0;
+  Object.defineProperty(shared, 'length', {
+    get() {
+      assert.equal(++reads, 1);
+      return 256;
+    },
+  });
   await port.write(shared);
   assert.equal(await terminal.command('read 256'), 'a5'.repeat(256));
   await port.close();

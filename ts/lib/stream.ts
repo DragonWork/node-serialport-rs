@@ -156,6 +156,8 @@ class SerialPortStream extends Duplex {
     this.opening = true;
     const { binding, autoOpen, endOnClose, highWaterMark, signal, ...options } = this.settings;
     this._opening = bindingCall(() => binding.open(options));
+    // A custom binding can trigger close or abort before returning its request.
+    if (this.closing) this._opening.cancel?.();
     this._opening
       .then(
         async port => {
@@ -230,7 +232,7 @@ class SerialPortStream extends Duplex {
     // Native onClose can run in a different async context from this request.
     if (callback) this._closeCallbacks.push(AsyncResource.bind(callback, 'serialport-rs.close', this));
     if (this.opening) {
-      this._opening!.cancel?.();
+      this._opening?.cancel?.();
       return;
     }
     const port = this.port!;
@@ -266,8 +268,9 @@ class SerialPortStream extends Duplex {
     this.port = undefined;
     this.closing = false;
     this.#readBuffer = undefined;
+    // Keep only outstanding demand from _read(). Reopening a full or idle
+    // stream must not start another read until Node asks for one.
     this._readPort = undefined;
-    this._readRequested = true;
     const callbacks = this._closeCallbacks.splice(0);
     this.emit('close', error);
     if (this.settings.endOnClose) this.emit('end');
@@ -314,20 +317,19 @@ class SerialPortStream extends Duplex {
   }
 
   _writev(chunks: { chunk: Buffer; encoding: BufferEncoding }[], callback: WriteCallback) {
-    if (this.#drains) {
-      if (!this.isOpen) {
-        this._waitingWrite = { resume: () => this._writev(chunks, callback), callback };
-        return;
-      }
-      const port = this.port!;
-      this._writeToPort(port, () => this.#writeWithDrains(port, chunks), callback);
-      return;
-    }
-    if (!this.isOpen || !this.port!.writev) {
-      this._write(Buffer.concat(chunks.map(({ chunk }) => chunk)), 'buffer', callback);
+    if (!this.isOpen) {
+      this._waitingWrite = { resume: () => this._writev(chunks, callback), callback };
       return;
     }
     const port = this.port!;
+    if (this.#drains) {
+      this._writeToPort(port, () => this.#writeWithDrains(port, chunks), callback);
+      return;
+    }
+    if (!port.writev) {
+      this._write(Buffer.concat(chunks.map(({ chunk }) => chunk)), 'buffer', callback);
+      return;
+    }
     this._writeToPort(port, () => port.writev!(chunks.map(({ chunk }) => chunk)), callback);
   }
 
@@ -358,7 +360,7 @@ class SerialPortStream extends Duplex {
       try {
         port.startReading(length);
       } catch (error) {
-        this._readError(port, error, length);
+        this._readError(port, error);
       }
       return;
     }
@@ -386,18 +388,17 @@ class SerialPortStream extends Duplex {
         if (this.port === port && this.isOpen) {
           this._readRequested = false;
           this.push(data.length ? data : null);
-        } else if (this.isOpen) this._read(length);
+        }
       },
-      error => this._readError(port, error, length),
+      error => this._readError(port, error),
     );
   }
 
-  _readError(port: RuntimePort, error: unknown, length: number) {
+  _readError(port: RuntimePort, error: unknown) {
     const failure = asError(error);
     if (this._readPort === port) this._readPort = undefined;
     if (!failure.canceled && this.port === port && this.isOpen)
       this.close(undefined, new DisconnectedError(failure.message, { cause: failure }));
-    else if (this.isOpen && this.port !== port) this._read(length);
   }
 
   _operation<T>(operation: (port: RuntimePort) => Promise<T>, callback?: OperationCallback<T>, completed = () => {}) {

@@ -116,6 +116,27 @@ test('an internal disconnect reason survives the binding close hook', async () =
   assert.equal(await completed, reason);
 });
 
+test('corked writes queued before open reach writev without concatenation', async t => {
+  let batch: Buffer[] = [];
+  const port = stream(
+    device({
+      async writev(buffers) {
+        batch = buffers;
+      },
+    }),
+  );
+  t.after(() => port.destroy());
+  const input = [Buffer.from('first'), Buffer.from('second')];
+  port.cork();
+  const writes = input.map(buffer => port.writeAsync(buffer));
+  port.uncork();
+  await port.openAsync();
+  await Promise.all(writes);
+  assert.equal(batch.length, input.length);
+  assert.equal(batch[0], input[0]);
+  assert.equal(batch[1], input[1]);
+});
+
 test('a failed vectored write closes its connection once', async t => {
   const failure = new Error('write failed');
   const binding = device({
@@ -178,6 +199,76 @@ test('an unsettled read from a closed binding cannot block a reopened stream', a
   await nextTurn();
   assert.equal(reads, 1);
   await call(port, 'close');
+});
+
+test('reopening an idle or full stream waits for read demand', async t => {
+  let reads = 0;
+  const readChunk = async (length: number) => Buffer.alloc(length, ++reads);
+  const port = stream(device(), device({ readChunk }), device({ readChunk }));
+  t.after(() => port.destroy());
+  await port.openAsync();
+  await port.closeAsync();
+  await port.openAsync();
+  assert.equal(reads, 0);
+  port.read(0);
+  await nextTurn();
+  assert.equal(port.readableLength, port.readableHighWaterMark);
+  await port.closeAsync();
+  await port.openAsync();
+  assert.equal(reads, 1);
+  assert.deepEqual(port.read(), Buffer.alloc(port.readableHighWaterMark, 1));
+  await nextTurn();
+  assert.equal(reads, 2);
+  assert.equal(port.readableLength, port.readableHighWaterMark);
+});
+
+test('a flowing stream resumes reads when reopened from a data listener', async t => {
+  const first = device({ startReading() {} });
+  let reads = 0;
+  const replacement = device({
+    startReading() {
+      reads++;
+    },
+  });
+  const port = stream(first, replacement);
+  t.after(() => port.destroy());
+  await port.openAsync();
+  const frames: Buffer[] = [];
+  let reopened: Promise<void> | undefined;
+  port.on('data', data => {
+    frames.push(data);
+    if (frames.length === 1) reopened = port.closeAsync().then(() => port.openAsync());
+  });
+  await nextTurn();
+  first.onData!(Buffer.from('first'));
+  assert(reopened);
+  await reopened;
+  await nextTurn();
+  assert.equal(reads, 1);
+  replacement.onData!(Buffer.from('second'));
+  assert.deepEqual(frames, [Buffer.from('first'), Buffer.from('second')]);
+});
+
+test('late read results cannot bypass backpressure on a replacement connection', async t => {
+  for (const failed of [false, true]) {
+    const pending = deferred<Buffer>();
+    const port = stream(
+      device({ readChunk: () => pending.promise }),
+      device({ readChunk: async length => Buffer.alloc(length) }),
+    );
+    t.after(() => port.destroy());
+    await port.openAsync();
+    port.read(0);
+    await port.closeAsync();
+    await port.openAsync();
+    await nextTurn();
+    assert.equal(port.readableLength, port.readableHighWaterMark);
+    if (failed) pending.reject(new Error('old read failed'));
+    else pending.resolve(Buffer.from('late'));
+    await nextTurn();
+    assert.equal(port.readableLength, port.readableHighWaterMark);
+    assert.equal(port.isOpen, true);
+  }
 });
 
 test('late updates do not change a replacement connection settings', async t => {
@@ -646,6 +737,29 @@ test('an already aborted signal prevents opening and reports one AbortError', as
   assert.equal(errors[0].code, 'ABORT_ERR');
   assert.equal(errors[0].cause, cause);
   assert.equal(callbackError, errors[0]);
+});
+
+test('an abort inside binding.open cancels the returned request and preserves the abort reason', async () => {
+  const controller = new AbortController();
+  const binding = device();
+  let cancellations = 0;
+  const port = new SerialPortStream({
+    path: 'test-device',
+    baudRate: 9600,
+    autoOpen: false,
+    signal: controller.signal,
+    binding: testBinding(() => {
+      controller.abort('shutdown');
+      return Object.assign(Promise.resolve(binding), { cancel: () => cancellations++ });
+    }),
+  });
+  const reported = once(port, 'error');
+  await assert.rejects(port.openAsync(), { canceled: true });
+  const [error] = await reported;
+  assert.equal(error.code, 'ABORT_ERR');
+  assert.equal(error.cause, 'shutdown');
+  assert.equal(cancellations, 1);
+  assert.equal(binding.isOpen, false);
 });
 
 test('abort during an uncancelable open closes the late connection and settles queued writes', async () => {

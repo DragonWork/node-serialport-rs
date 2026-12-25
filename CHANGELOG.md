@@ -1,5 +1,23 @@
 # Changelog
 
+## What's Changed in v1.4.0 (2026-12-25)
+
+* chore(deps): bump DragonWork/install-action from 1.2.2 to 1.2.4 in the actions group across 1 directory (#47) by @dependabot[bot] in [#47](https://github.com/DragonWork/node-serialport-rs/pull/47)
+* chore(deps): bump prettier from 3.10.2 to 3.10.3 in the compatible-npm-updates group (#46) by @dependabot[bot] in [#46](https://github.com/DragonWork/node-serialport-rs/pull/46)
+* chore(deps): bump typescript from 7.0.2 to 7.1.2 in the compatible-npm-updates group (#48) by @dependabot[bot] in [#48](https://github.com/DragonWork/node-serialport-rs/pull/48)
+* build(deps): bump the compatible-cargo-updates group across 1 directory with 4 updates (#50) by @dependabot[bot] in [#50](https://github.com/DragonWork/node-serialport-rs/pull/50)
+* build(deps): refresh Rust dependencies and Node development tools by @DragonWork
+* fix(stream): preserve pending I/O and backpressure across open and close by @DragonWork
+* fix(binding): handle close between native and stream open by @DragonWork
+* fix(binding): validate write vectors before sending any bytes by @DragonWork
+* fix(mock): reserve writes before reading caller buffers by @DragonWork
+* perf(io): skip write buffer moves and redundant short-read bursts by @DragonWork
+* fix(parsers): accept Uint8Array views in space packets by @DragonWork
+* perf(parsers): cache CCTalk lengths and filter packet markers by @DragonWork
+* perf(io): coalesce ready reads during pending writes by @DragonWork
+
+**Full Changelog**: https://github.com/DragonWork/node-serialport-rs/compare/v1.3.0...v1.4.0
+
 ## What's Changed in v1.3.0 (2026-12-12)
 
 * refactor(windows): simplify FTDI channel suffix handling by @DragonWork

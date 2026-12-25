@@ -13,7 +13,7 @@ For crates that offer a choice of licenses including MIT, the MIT text appears b
 | [convert_case 0.12.0](https://crates.io/api/v1/crates/convert_case/0.12.0/download) | MIT | [4](#license-4) |
 | [core-foundation 0.10.1](https://crates.io/api/v1/crates/core-foundation/0.10.1/download) | MIT OR Apache-2.0 | [5](#license-5) |
 | [core-foundation-sys 0.8.7](https://crates.io/api/v1/crates/core-foundation-sys/0.8.7/download) | MIT OR Apache-2.0 | [5](#license-5) |
-| [ctor 1.0.14](https://crates.io/api/v1/crates/ctor/1.0.14/download) | Apache-2.0 OR MIT | [6](#license-6) |
+| [ctor 1.0.15](https://crates.io/api/v1/crates/ctor/1.0.15/download) | Apache-2.0 OR MIT | [6](#license-6) |
 | [futures 0.3.34](https://crates.io/api/v1/crates/futures/0.3.34/download) | MIT OR Apache-2.0 | [7](#license-7) |
 | [futures-channel 0.3.34](https://crates.io/api/v1/crates/futures-channel/0.3.34/download) | MIT OR Apache-2.0 | [7](#license-7) |
 | [futures-core 0.3.34](https://crates.io/api/v1/crates/futures-core/0.3.34/download) | MIT OR Apache-2.0 | [7](#license-7) |
@@ -24,17 +24,17 @@ For crates that offer a choice of licenses including MIT, the MIT text appears b
 | [futures-task 0.3.34](https://crates.io/api/v1/crates/futures-task/0.3.34/download) | MIT OR Apache-2.0 | [7](#license-7) |
 | [futures-util 0.3.34](https://crates.io/api/v1/crates/futures-util/0.3.34/download) | MIT OR Apache-2.0 | [7](#license-7) |
 | [io-kit-sys 0.4.1](https://crates.io/api/v1/crates/io-kit-sys/0.4.1/download) | MIT / Apache-2.0 | [8](#license-8) |
-| [libc 0.2.191](https://crates.io/api/v1/crates/libc/0.2.191/download) | MIT OR Apache-2.0 | [9](#license-9) |
+| [libc 0.2.192](https://crates.io/api/v1/crates/libc/0.2.192/download) | MIT OR Apache-2.0 | [9](#license-9) |
 | [libloading 0.9.1](https://crates.io/api/v1/crates/libloading/0.9.1/download) | ISC | [10](#license-10) |
-| [link-section 0.19.4](https://crates.io/api/v1/crates/link-section/0.19.4/download) | Apache-2.0 OR MIT | [6](#license-6) |
+| [link-section 0.19.5](https://crates.io/api/v1/crates/link-section/0.19.5/download) | Apache-2.0 OR MIT | [6](#license-6) |
 | [log 0.4.35](https://crates.io/api/v1/crates/log/0.4.35/download) | MIT OR Apache-2.0 | [1](#license-1) |
 | [mach2 0.4.3](https://crates.io/api/v1/crates/mach2/0.4.3/download) | BSD-2-Clause OR MIT OR Apache-2.0 | [11](#license-11) |
 | [memchr 2.8.4](https://crates.io/api/v1/crates/memchr/2.8.4/download) | Unlicense OR MIT | [12](#license-12) |
 | [mio 1.2.6](https://crates.io/api/v1/crates/mio/1.2.6/download) | MIT | [13](#license-13) |
 | [mio-serial 5.0.7](https://crates.io/api/v1/crates/mio-serial/5.0.7/download) | MIT | [14](#license-14) |
-| [napi 3.17.0](https://crates.io/api/v1/crates/napi/3.17.0/download) | MIT | [15](#license-15) |
-| [napi-build 2.7.0](https://crates.io/api/v1/crates/napi-build/2.7.0/download) | MIT | [15](#license-15) |
-| [napi-derive 3.8.0](https://crates.io/api/v1/crates/napi-derive/3.8.0/download) | MIT | [15](#license-15) |
+| [napi 3.18.0](https://crates.io/api/v1/crates/napi/3.18.0/download) | MIT | [15](#license-15) |
+| [napi-build 2.8.0](https://crates.io/api/v1/crates/napi-build/2.8.0/download) | MIT | [15](#license-15) |
+| [napi-derive 3.9.0](https://crates.io/api/v1/crates/napi-derive/3.9.0/download) | MIT | [15](#license-15) |
 | [napi-derive-backend 9.0.0](https://crates.io/api/v1/crates/napi-derive-backend/9.0.0/download) | MIT | [15](#license-15) |
 | [napi-sys 3.4.1](https://crates.io/api/v1/crates/napi-sys/3.4.1/download) | MIT | [15](#license-15) |
 | [nix 0.26.4](https://crates.io/api/v1/crates/nix/0.26.4/download) | MIT | [16](#license-16) |
@@ -44,16 +44,16 @@ For crates that offer a choice of licenses including MIT, the MIT text appears b
 | [pin-project-lite 0.2.19](https://crates.io/api/v1/crates/pin-project-lite/0.2.19/download) | Apache-2.0 OR MIT | [18](#license-18) |
 | [proc-macro2 1.0.107](https://crates.io/api/v1/crates/proc-macro2/1.0.107/download) | MIT OR Apache-2.0 | [18](#license-18) |
 | [quote 1.0.47](https://crates.io/api/v1/crates/quote/1.0.47/download) | MIT OR Apache-2.0 | [18](#license-18) |
-| [rustc-hash 2.1.4](https://crates.io/api/v1/crates/rustc-hash/2.1.4/download) | Apache-2.0 OR MIT | [18](#license-18) |
+| [rustc-hash 2.1.5](https://crates.io/api/v1/crates/rustc-hash/2.1.5/download) | Apache-2.0 OR MIT | [18](#license-18) |
 | [scopeguard 1.2.0](https://crates.io/api/v1/crates/scopeguard/1.2.0/download) | MIT OR Apache-2.0 | [19](#license-19) |
 | [semver 1.0.28](https://crates.io/api/v1/crates/semver/1.0.28/download) | MIT OR Apache-2.0 | [18](#license-18) |
 | [serialport 4.10.1](https://crates.io/api/v1/crates/serialport/4.10.1/download) | MPL-2.0 | [20](#license-20) |
 | [slab 0.4.12](https://crates.io/api/v1/crates/slab/0.4.12/download) | MIT | [21](#license-21) |
 | [socket2 0.6.7](https://crates.io/api/v1/crates/socket2/0.6.7/download) | MIT OR Apache-2.0 | [3](#license-3) |
 | [syn 3.0.10](https://crates.io/api/v1/crates/syn/3.0.10/download) | MIT OR Apache-2.0 | [18](#license-18) |
-| [thiserror 2.0.21](https://crates.io/api/v1/crates/thiserror/2.0.21/download) | MIT OR Apache-2.0 | [18](#license-18) |
-| [thiserror-impl 2.0.21](https://crates.io/api/v1/crates/thiserror-impl/2.0.21/download) | MIT OR Apache-2.0 | [18](#license-18) |
-| [tokio 1.54.2](https://crates.io/api/v1/crates/tokio/1.54.2/download) | MIT | [22](#license-22) |
+| [thiserror 2.0.24](https://crates.io/api/v1/crates/thiserror/2.0.24/download) | MIT OR Apache-2.0 | [18](#license-18) |
+| [thiserror-impl 2.0.24](https://crates.io/api/v1/crates/thiserror-impl/2.0.24/download) | MIT OR Apache-2.0 | [18](#license-18) |
+| [tokio 1.55.0](https://crates.io/api/v1/crates/tokio/1.55.0/download) | MIT | [22](#license-22) |
 | [tokio-macros 2.7.2](https://crates.io/api/v1/crates/tokio-macros/2.7.2/download) | MIT | [23](#license-23) |
 | [unescaper 0.1.10](https://crates.io/api/v1/crates/unescaper/0.1.10/download) | MIT OR GPL-3.0-only | [24](#license-24) |
 | [unicode-ident 1.0.27](https://crates.io/api/v1/crates/unicode-ident/1.0.27/download) | (MIT OR Apache-2.0) AND Unicode-3.0 | [18](#license-18), [25](#license-25) |

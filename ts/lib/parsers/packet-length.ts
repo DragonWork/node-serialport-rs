@@ -11,6 +11,8 @@ class PacketLengthParser extends Transform {
   #bytes = new ByteQueue();
   #delimiters: Set<number>;
   #marker?: Buffer;
+  #lastBytes?: Uint8Array;
+  #penultimateBytes?: Uint8Array;
   #started = false;
   #length = 0;
   declare delimiterBytes: number;
@@ -36,9 +38,16 @@ class PacketLengthParser extends Transform {
     this.maxLen = integer(maxLen, 'maxLen', 0, Number.MAX_SAFE_INTEGER - packetOverhead);
     this.#delimiters = new Set(Array.isArray(delimiter) ? delimiter : [delimiter]);
     if (!this.#delimiters.size) throw new TypeError('delimiter must not be empty');
+    if (this.#delimiters.size > 1) {
+      this.#lastBytes = new Uint8Array(256);
+      if (delimiterBytes > 1) this.#penultimateBytes = new Uint8Array(256);
+    }
     for (const value of this.#delimiters) {
       integer(value, 'delimiter', 0, 2 ** (delimiterBytes * 8) - 1);
-      if (this.#delimiters.size === 1) {
+      if (this.#lastBytes) {
+        this.#lastBytes[value & 0xff] = 1;
+        if (this.#penultimateBytes) this.#penultimateBytes[(value >>> 8) & 0xff] = 1;
+      } else {
         this.#marker = Buffer.alloc(this.delimiterBytes);
         this.#marker.writeUIntBE(value, 0, this.delimiterBytes);
       }
@@ -51,8 +60,15 @@ class PacketLengthParser extends Transform {
       const index = span.indexOf(width === 1 ? this.#marker[0] : this.#marker, start + 1);
       return index > span.length - width ? -1 : index;
     }
-    for (let i = start + 1; i <= span.length - width; i++) {
-      if (this.#delimiters.has(span.readUIntBE(i, width))) return i;
+    // Reject noise using the low bytes of the big-endian markers. Matching
+    // suffixes can belong to different markers, so always check the full value.
+    const last = this.#lastBytes;
+    const previous = width > 1 ? this.#penultimateBytes : undefined;
+    for (let end = start + width; end < span.length; end++) {
+      if (last && !last[span[end]]) continue;
+      if (previous && !previous[span[end - 1]]) continue;
+      const index = end + 1 - width;
+      if (this.#delimiters.has(span.readUIntBE(index, width))) return index;
     }
     return -1;
   }

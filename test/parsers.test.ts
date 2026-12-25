@@ -352,6 +352,13 @@ test('CCTalk frames use the payload length and discard incomplete trailing frame
   }
 });
 
+test('CCTalk forgets an incomplete frame length after a gap', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => (now += 51));
+  const frame = Buffer.from([1, 0, 2, 3, 4]);
+  assert.deepEqual(await parse(new CCTalkParser(50), [Buffer.from([1, 255]), frame]), [frame]);
+});
+
 test('length-prefixed frames handle multiple multibyte delimiters and split length fields', async () => {
   const options = {
     delimiter: [0xabc123, 0x987654],
@@ -365,6 +372,21 @@ test('length-prefixed frames handle multiple multibyte delimiters and split leng
   const input = Buffer.concat(frames);
   for (let size = 1; size <= input.length; size++) {
     assert.deepEqual(await parse(new PacketLengthParser(options), fragments(input, size)), frames);
+  }
+});
+
+test('packet markers with the same final byte still require a complete match', async () => {
+  const options = {
+    delimiter: [0x0100000000ff, 0xff00000000ff],
+    delimiterBytes: 6,
+    lengthOffset: 6,
+    packetOverhead: 7,
+  };
+  const frame = Buffer.from([0xff, 0, 0, 0, 0, 0xff, 1, 42]);
+  const falseMarker = Buffer.from([0x44, 0, 0, 0, 0, 0xff]);
+  const input = Buffer.concat([Buffer.alloc(10, 0xff), falseMarker, frame]);
+  for (const size of [1, 6, 11, input.length]) {
+    assert.deepEqual(await parse(new PacketLengthParser(options), fragments(input, size)), [frame]);
   }
 });
 

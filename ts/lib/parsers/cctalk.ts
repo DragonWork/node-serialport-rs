@@ -8,6 +8,7 @@ import { ByteQueue } from './bytes';
 
 class CCTalkParser extends Transform {
   #bytes = new ByteQueue();
+  #length = 0;
   #last = 0;
   declare maxDelayBetweenBytesMs: number;
 
@@ -19,14 +20,18 @@ class CCTalkParser extends Transform {
   _transform(chunk: Buffer, encoding: BufferEncoding, callback: TransformCallback) {
     if (this.maxDelayBetweenBytesMs > 0) {
       const now = performance.now();
-      if (now - this.#last > this.maxDelayBetweenBytesMs) this.#bytes.clear();
+      if (now - this.#last > this.maxDelayBetweenBytesMs) {
+        this.#bytes.clear();
+        this.#length = 0;
+      }
       this.#last = now;
     }
     this.#bytes.append(chunk);
     while (this.#bytes.length >= 2) {
-      const length = this.#bytes.peek(2)[1] + 5;
-      if (this.#bytes.length < length) break;
-      this.push(this.#bytes.take(length));
+      this.#length ||= this.#bytes.peek(2)[1] + 5;
+      if (this.#bytes.length < this.#length) break;
+      this.push(this.#bytes.take(this.#length));
+      this.#length = 0;
     }
     callback();
   }

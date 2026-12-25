@@ -13,6 +13,8 @@ const packet = Buffer.alloc(1027, 0x31);
 packet[0] = 0xaa;
 packet.writeUInt16LE(1024, 1);
 const noisyPacket = Buffer.concat([Buffer.alloc(8192, 0x31), packet]);
+const cctalk = Buffer.alloc(260, 0x31);
+cctalk[1] = 255;
 const slip = Buffer.alloc(4097, 0x31);
 slip[4096] = 0xc0;
 const escapedSlip = Buffer.concat([Buffer.alloc(4096, Buffer.from([0xdb, 0xdd])), Buffer.from([0xc0])]);
@@ -21,6 +23,7 @@ const cases = [
   ['fixed 64-byte frames', 'ByteLengthParser', { length: 64 }, Buffer.alloc(4 * 1024 * 1024, 0x31), 4096],
   ['128-byte lines', 'DelimiterParser', { delimiter: '\n' }, lines, 4096, 32768 * 127],
   ['256 KiB fragmented line', 'DelimiterParser', { delimiter: '\n' }, Buffer.alloc(256 * 1024, 0x31), 64],
+  ['CCTalk 255-byte payloads in single-byte chunks', 'CCTalkParser', 0, Buffer.concat(Array(256).fill(cctalk)), 1],
   [
     '1 KiB length-prefixed packets',
     'PacketLengthParser',
@@ -32,6 +35,14 @@ const cases = [
     'length-prefixed packets after 8 KiB of noise',
     'PacketLengthParser',
     { lengthBytes: 2, packetOverhead: 3, maxLen: 65535 },
+    Buffer.concat(Array(128).fill(noisyPacket)),
+    4096,
+    128 * packet.length,
+  ],
+  [
+    'two packet markers after 8 KiB of noise',
+    'PacketLengthParser',
+    { delimiter: [0xaa, 0x55], lengthBytes: 2, packetOverhead: 3, maxLen: 65535 },
     Buffer.concat(Array(128).fill(noisyPacket)),
     4096,
     128 * packet.length,

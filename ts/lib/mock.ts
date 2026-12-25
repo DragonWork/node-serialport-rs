@@ -6,7 +6,7 @@
 import { SerialPortStream, type PortSettings } from './stream';
 import { validateOptions, validateBaudRate, validateSetOptions } from './options';
 import { ByteQueue, integer } from './parsers/bytes';
-import { getLength } from './buffers';
+import { getLength, snapshot, writeView } from './buffers';
 import type {
   BindingOpenOptions,
   CreatePortOptions,
@@ -17,6 +17,7 @@ import type {
 } from '../public-api';
 
 const devices = new Map<string, VirtualDevice>();
+const RESOLVED = Promise.resolve();
 let sequence = 0;
 const nextTick = () => new Promise<void>(resolve => process.nextTick(resolve));
 class CanceledError extends Error {
@@ -42,7 +43,8 @@ class VirtualDevice {
     if (typeof this.echo !== 'boolean' || typeof this.record !== 'boolean')
       throw new TypeError('Invalid mock port flags');
     this.maxReadSize = integer(options.maxReadSize ?? 1024, 'maxReadSize');
-    this.readyData = options.readyData === undefined ? undefined : Buffer.from(options.readyData);
+    const ready = options.readyData;
+    this.readyData = ready === undefined ? undefined : Buffer.from(ready);
     this.info = {
       path,
       manufacturer: options.manufacturer ?? 'The J5 Robotics Company',
@@ -203,9 +205,10 @@ class MockPortBinding {
     if (!Buffer.isBuffer(buffer)) throw new TypeError('buffer must be a Buffer');
     this.#check();
     if (this.writeOperation) throw new Error('Write already pending');
-    const snapshot = Buffer.from(buffer);
-    this.writeOperation = this.#write(snapshot);
+    // Reserve the writer before reading any caller-defined properties.
+    this.writeOperation = RESOLVED;
     try {
+      this.writeOperation = this.#write(snapshot(writeView(buffer, buffer.length)));
       await this.writeOperation;
     } finally {
       this.writeOperation = null;
@@ -215,12 +218,13 @@ class MockPortBinding {
   async #write(data: Buffer) {
     await nextTick();
     this.#check();
-    this.lastWrite = Buffer.from(data);
-    if (this.port.record) {
+    const { record, echo } = this.port;
+    this.lastWrite = record || echo ? Buffer.from(data) : data;
+    if (record && data.length) {
       this.#recorded.push(data);
       this.#recordedSize += data.length;
     }
-    if (this.port.echo)
+    if (echo)
       process.nextTick(() => {
         if (this.isOpen) this.emitData(data);
       });
@@ -263,6 +267,7 @@ class MockPortBinding {
   }
   async drain() {
     this.#check();
+    if (this.writeOperation === RESOLVED) await RESOLVED;
     await this.writeOperation;
     await nextTick();
     this.#check();

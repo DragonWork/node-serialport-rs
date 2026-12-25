@@ -41,7 +41,13 @@ test('async client methods retain stream semantics and typed control results', a
 
 test('mock options are validated from one snapshot of caller properties', async t => {
   const path = '/mock/options';
-  MockBinding.createPort(path);
+  let ready = 0;
+  MockBinding.createPort(path, {
+    get readyData() {
+      assert.equal(++ready, 1);
+      return 'ready';
+    },
+  });
   let paths = 0;
   let rates = 0;
   const port = await MockBinding.open({
@@ -57,6 +63,7 @@ test('mock options are validated from one snapshot of caller properties', async 
   t.after(() => port.close());
   assert.equal(port.openOptions.path, path);
   assert.equal(port.openOptions.baudRate, 9600);
+  assert.deepEqual(port.port.readyData, Buffer.from('ready'));
   let flags = 0;
   await port.set({
     get dtr() {
@@ -190,6 +197,30 @@ test('writes snapshot input, drain waits, and recording inspection does not muta
   await port.write(Buffer.from([4]));
   assert.deepEqual(port.recording, Buffer.from([1, 2, 3, 4]));
   port.recording = Buffer.alloc(0);
+  assert.equal(port.recording.length, 0);
+});
+
+test('mock writes reserve the writer while taking a single snapshot of the requested bytes', async t => {
+  const path = '/mock/snapshot';
+  MockBinding.createPort(path);
+  const port = await MockBinding.open({ path, baudRate: 9600 });
+  t.after(() => port.close());
+  const invalid = Object.defineProperty(Buffer.alloc(1), 'length', { value: 2 });
+  await assert.rejects(port.write(invalid), RangeError);
+  assert.equal(port.writeOperation, null);
+
+  const pending: Promise<void>[] = [];
+  const input = Object.defineProperty(Buffer.from('keep rest'), 'length', {
+    get() {
+      pending.push(assert.rejects(port.write(Buffer.from('nested')), /already pending/));
+      pending.push(port.drain().then(() => assert.deepEqual(port.lastWrite, Buffer.from('keep'))));
+      return 4;
+    },
+  });
+  const written = port.write(input);
+  input[0] = 0;
+  await Promise.all([written, ...pending]);
+  assert.equal(pending.length, 2);
   assert.equal(port.recording.length, 0);
 });
 

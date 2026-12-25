@@ -284,6 +284,9 @@ class BindingPort {
   }
 
   cancelOpen() {
+    // The stream's open handler may still be queued after the port opened.
+    // It owns the normal close in that case.
+    if (this.isOpen) return;
     this._closing = true;
     this._native?.close();
   }

@@ -16,6 +16,29 @@ const { RustBinding } = require('../lib/binding') as typeof import('../ts/lib/bi
 import { pty, call, receiveBytes } from './helpers';
 const { isSharedArrayBuffer } = types;
 
+test('close can follow native open before the stream receives the port', { timeout: 5000 }, async t => {
+  const peer = await pty(t);
+  let closed!: Promise<void>;
+  const port: SerialPort = new SerialPort({
+    path: peer.path,
+    baudRate: 115200,
+    autoOpen: false,
+    binding: {
+      ...RustBinding,
+      open(options) {
+        const opening = RustBinding.open(options);
+        closed = opening.then(() => port.closeAsync());
+        return opening;
+      },
+    },
+  });
+  t.after(() => port.destroy());
+  const canceled = assert.rejects(port.openAsync(), { canceled: true });
+  await Promise.all([canceled, closed]);
+  assert.equal(port.isOpen, false);
+  assert.equal(port.closing, false);
+});
+
 test('drains recover after a write hits the pending request limit', { timeout: 5000 }, async t => {
   const terminal = await pty(t);
   const port = await RustBinding.open({ path: terminal.path, baudRate: 115200 });

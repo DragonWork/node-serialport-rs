@@ -26,6 +26,7 @@ use crate::{
 // Bound immediately-ready follow-up work before servicing the command queue again.
 const READ_BURST_LIMIT: usize = 16;
 const READ_BURST_THRESHOLD: usize = 1024;
+const DUPLEX_READ_CAPACITY: usize = 8 * 1024;
 
 struct ReadWindow {
     bytes: usize,
@@ -320,9 +321,11 @@ async fn run_open<'a>(
                             else { size_after_partial_read(length) };
                         window.bytes -= length;
                         window.slots -= 1;
-                        // Small partial reads normally drained the available input. Keep
-                        // their existing path, and give queued writes/controls priority.
-                        if write.is_some() || (!filled && length < READ_BURST_THRESHOLD)
+                        // Keep small writes on the single-read path. Count the whole
+                        // queued write so its final partial transfer gets the same treatment.
+                        if write.is_some_and(|tail| written + tail.len() >= DUPLEX_READ_CAPACITY) {
+                            send_duplex_read(control, callback, &mut read_buffer, length, &mut window)?
+                        } else if write.is_some() || (!filled && length < READ_BURST_THRESHOLD)
                             || control.pending_ops.load(Ordering::Acquire) != 0 {
                             send_read(callback, &mut read_buffer, length)
                         } else {
@@ -363,6 +366,68 @@ fn send_read(callback: &Callback, buffer: &mut Vec<u8>, length: usize) -> bool {
     ) == Status::Ok
 }
 
+// Charge successful reads to the same cooperative budget as poll_read. Only
+// the main poller registers a waker. Never wait here for the next byte.
+fn try_ready_read(port: &mut SerialStream, bytes: &mut [u8]) -> io::Result<Option<usize>> {
+    let mut cx = Context::from_waker(Waker::noop());
+    let Poll::Ready(budget) = tokio::task::coop::poll_proceed(&mut cx) else {
+        return Ok(None);
+    };
+    match port.try_read(bytes) {
+        Ok(0) => Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "Serial device disconnected",
+        )),
+        Ok(n) => {
+            budget.made_progress();
+            Ok(Some(n))
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+// During a write, avoid a JS callback for every short driver read. Try only
+// one immediate follow-up before giving the writer its next turn.
+#[inline(never)]
+fn send_duplex_read(
+    control: &Control,
+    callback: &Callback,
+    buffer: &mut Vec<u8>,
+    mut length: usize,
+    window: &mut ReadWindow,
+) -> io::Result<bool> {
+    let limit = (length + window.bytes).min(DUPLEX_READ_CAPACITY);
+    if length < READ_BURST_THRESHOLD
+        || length >= limit
+        || control.pending_ops.load(Ordering::Acquire) > 1
+        || control.stop.load(Ordering::Acquire)
+    {
+        return Ok(send_read(callback, buffer, length));
+    }
+    if buffer.len() < limit {
+        buffer.resize(limit, 0);
+    }
+    let more = with_port(control, |port| {
+        try_ready_read(port, &mut buffer[length..limit])
+    });
+    if let Ok(Some(n)) = more {
+        // Both reads use the same event credit.
+        window.bytes -= n;
+        length += n;
+    }
+    // Deliver the collected prefix even if the second read detected a hangup.
+    let sent = send_read(callback, buffer, length);
+    more.map(|_| sent)
+}
+
 // Keep burst-only storage and polling out of the latency-sensitive reactor path.
 #[inline(never)]
 fn send_ready_reads(
@@ -382,9 +447,6 @@ fn send_ready_reads(
     if window.bytes == 0 || window.slots == 0 {
         return Ok(true);
     }
-    // Charge successful followers to the same cooperative budget as poll_read.
-    // This context never touches I/O readiness; the main poller owns its waker.
-    let mut budget_context = Context::from_waker(Waker::noop());
     // Distribute the remaining byte credit over the reads still allowed in this burst.
     let bytes_per_read = window
         .bytes
@@ -400,40 +462,13 @@ fn send_ready_reads(
             {
                 break;
             }
-            let Poll::Ready(budget) = tokio::task::coop::poll_proceed(&mut budget_context) else {
-                break;
-            };
             let read_capacity = window.bytes.min(window.size.max(bytes_per_read));
             if read_buffer.len() < read_capacity {
                 read_buffer.resize(read_capacity, 0);
             }
-            // WouldBlock and interruptions normally end a burst; retain the
-            // main reader's waker for the next readiness edge or retry.
-            let next_length = match port.try_read(&mut read_buffer[..read_capacity]) {
-                Ok(length) => {
-                    budget.made_progress();
-                    length
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    break;
-                }
-                Err(error) => {
-                    cold_path();
-                    return Err(error);
-                }
+            let Some(next_length) = try_ready_read(port, &mut read_buffer[..read_capacity])? else {
+                break;
             };
-            if next_length == 0 {
-                cold_path();
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "Serial device disconnected",
-                ));
-            }
             window.size = if next_length == read_capacity {
                 (next_length * 2).clamp(64, crate::CHUNK_SIZE)
             } else {

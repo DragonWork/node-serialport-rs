@@ -48,6 +48,34 @@ test('automatic native receive batching preserves streaming bytes and chunk cred
   await port.close();
 });
 
+test(
+  'a blocked writev combines ready input within one read credit',
+  { skip: process.platform !== 'linux', timeout: 10000 },
+  async t => {
+    const terminal = await pty(t);
+    const port = await RustBinding.open({ path: terminal.path, baudRate: 115200 });
+    t.after(() => port.isOpen && port.close());
+
+    // Preload the Linux PTY before enabling reads. The initial read takes
+    // 1024 bytes. Only part of the remaining input fits in this credit.
+    const input = Buffer.from(Array.from({ length: 2048 }, (_, i) => i & 0xff));
+    await terminal.command(`write ${input.toString('hex')}`);
+    const output = [Buffer.alloc(32768, 0x31), Buffer.alloc(32768, 0x72)];
+    const writing = port.writev(output);
+    const first = deferred<Buffer>();
+    port.onData = first.resolve;
+    port.startReading(1537);
+    assert.deepEqual(await first.promise, input.subarray(0, 1537));
+    assert.equal(port._readBytes, 0);
+
+    const tail = waitForBytes(port, input.length - 1537);
+    port.startReading(input.length - 1537);
+    assert.deepEqual(await tail, input.subarray(1537));
+    const [received] = await Promise.all([terminal.command('read 65536'), writing]);
+    assert.equal(received, Buffer.concat(output).toString('hex'));
+  },
+);
+
 test('explicit binding reads keep their requested byte ranges', { timeout: 10000 }, async t => {
   const terminal = await pty(t);
   const port = await RustBinding.open({ path: terminal.path, baudRate: 115200 });

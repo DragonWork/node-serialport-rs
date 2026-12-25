@@ -389,18 +389,16 @@ impl NativePort {
                 }
             }
         }
-        let remaining = match data {
-            Cow::Borrowed(bytes) => bytes[written..].to_vec(),
-            Cow::Owned(mut bytes) => {
-                if written != 0 {
-                    bytes.drain(..written);
-                }
-                bytes
-            }
+        // A scalar write borrows JS memory, so snapshot only the unsent suffix.
+        // Vectored data is already owned. Keep its offset instead of moving the
+        // remaining bytes to the front of the allocation on the JS thread.
+        let (data, offset) = match data {
+            Cow::Borrowed(bytes) => (bytes[written..].to_vec(), 0),
+            Cow::Owned(bytes) => (bytes, written),
         };
         self.enqueue(Command {
             id,
-            operation: Operation::Write(remaining),
+            operation: Operation::Write { data, offset },
         })?;
         Ok(false)
     }

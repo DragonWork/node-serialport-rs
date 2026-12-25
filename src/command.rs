@@ -4,7 +4,7 @@
 pub(crate) enum Operation {
     Read(usize),
     ReadCredit { bytes: usize, slots: usize },
-    Write(Vec<u8>),
+    Write { data: Vec<u8>, offset: usize },
     Update(u32),
     Set(crate::NativeSetOptions),
     Get,

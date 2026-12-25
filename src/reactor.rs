@@ -25,11 +25,21 @@ use crate::{
 
 // Bound immediately-ready follow-up work before servicing the command queue again.
 const READ_BURST_LIMIT: usize = 16;
+const READ_BURST_THRESHOLD: usize = 1024;
 
 struct ReadWindow {
     bytes: usize,
     slots: usize,
     size: usize,
+}
+
+fn size_after_partial_read(length: usize) -> usize {
+    // Leave room for one more byte so repeated small power-of-two replies
+    // don't look full every other time. Larger reads already start a burst.
+    let spare = usize::from(length < READ_BURST_THRESHOLD);
+    (length + spare)
+        .next_power_of_two()
+        .clamp(64, crate::CHUNK_SIZE)
 }
 
 enum PendingDrain<'a> {
@@ -222,8 +232,8 @@ async fn run_open<'a>(
                 return Ok(());
             }
             let event = match &command.operation {
-                Operation::Write(data) => {
-                    if written < data.len() {
+                Operation::Write { data, offset } => {
+                    if offset + written < data.len() {
                         break;
                     }
                     written = 0;
@@ -246,7 +256,7 @@ async fn run_open<'a>(
         let write = commands
             .front()
             .and_then(|command| match &command.operation {
-                Operation::Write(data) => Some(&data[written..]),
+                Operation::Write { data, offset } => Some(&data[offset + written..]),
                 _ => None,
             });
         let read_capacity = read.map(|(_, length)| length).or_else(|| {
@@ -307,12 +317,12 @@ async fn run_open<'a>(
                     let sent = if streaming {
                         let filled = Some(length) == read_capacity;
                         window.size = if filled { (window.size * 2).min(crate::CHUNK_SIZE) }
-                            else { length.next_power_of_two().clamp(64, crate::CHUNK_SIZE) };
+                            else { size_after_partial_read(length) };
                         window.bytes -= length;
                         window.slots -= 1;
                         // Small partial reads normally drained the available input. Keep
                         // their existing path, and give queued writes/controls priority.
-                        if write.is_some() || (!filled && length < 1024)
+                        if write.is_some() || (!filled && length < READ_BURST_THRESHOLD)
                             || control.pending_ops.load(Ordering::Acquire) != 0 {
                             send_read(callback, &mut read_buffer, length)
                         } else {
@@ -427,7 +437,7 @@ fn send_ready_reads(
             window.size = if next_length == read_capacity {
                 (next_length * 2).clamp(64, crate::CHUNK_SIZE)
             } else {
-                next_length.next_power_of_two().clamp(64, crate::CHUNK_SIZE)
+                size_after_partial_read(next_length)
             };
             let data = crate::read_payload(read_buffer, next_length).into();
             if let Some(previous) = first.take() {
@@ -521,6 +531,20 @@ fn operation(port: &mut SerialStream, command: &Command) -> io::Result<NativeEve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_short_replies_fit_without_filling_the_next_read() {
+        assert_eq!(size_after_partial_read(1), 64);
+        for size in [64, 128, 256, 512] {
+            assert_eq!(size_after_partial_read(size - 1), size);
+            assert_eq!(size_after_partial_read(size), size * 2);
+            assert_eq!(size_after_partial_read(size + 1), size * 2);
+        }
+        assert_eq!(size_after_partial_read(1024), 1024);
+        assert_eq!(size_after_partial_read(4096), 4096);
+        let maximum = crate::CHUNK_SIZE;
+        assert_eq!(size_after_partial_read(maximum - 1), maximum);
+    }
 
     #[tokio::test]
     async fn canceled_open_leaves_the_queue_without_touching_the_device() {

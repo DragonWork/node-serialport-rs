@@ -131,6 +131,8 @@ On macOS, USB `locationId` uses the eight-digit lowercase hexadecimal IOKit loca
 | `endOnClose` | `false` | Emit `end` when the port closes |
 | `signal` | Unset | `AbortSignal` that destroys the stream on cancellation |
 
+On Unix, `vmin` affects when the OS signals that input is ready. A nonblocking read can still return fewer bytes, for example when it consumes the rest of a previous transfer. Use a parser such as `ByteLengthParser` when you need complete frames.
+
 Available control methods are `update({ baudRate }, callback)`, `set({ dtr, rts, brk }, callback)`, `get(callback)`, `getBaudRate(callback)`, `flush(callback)`, and `drain(callback)`. `get()` returns CTS, DSR, and DCD status. `getBaudRate()` queries the driver, while the `baudRate` property reflects the stream's requested setting. `flush()` discards unread input and output that the OS has not transmitted. Device drivers may reject unsupported control operations or serial settings.
 
 With hardware flow control, `set()` leaves driver-managed RTS alone unless you explicitly pass `rts`.

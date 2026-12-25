@@ -19,8 +19,9 @@ class SpacePacketParser extends Transform {
     this.ancillaryDataFieldLength = integer(ancillaryDataFieldLength, 'ancillaryDataFieldLength', 0);
   }
 
-  _transform(chunk: Buffer, encoding: BufferEncoding, callback: TransformCallback) {
-    this.#bytes.append(chunk);
+  _transform(chunk: Uint8Array, encoding: BufferEncoding, callback: TransformCallback) {
+    // Object mode bypasses Node's usual Uint8Array-to-Buffer conversion.
+    this.#bytes.append(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     for (;;) {
       if (!this.#header) {
         if (this.#bytes.length < 6) break;

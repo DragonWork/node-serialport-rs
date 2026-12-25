@@ -22,7 +22,7 @@ import {
   InterByteTimeoutParser,
 } from '..';
 
-async function parse<T = Buffer>(parser: Transform, chunks: readonly (Buffer | string)[]): Promise<T[]> {
+async function parse<T = Buffer>(parser: Transform, chunks: readonly (Uint8Array | string)[]): Promise<T[]> {
   const output: T[] = [];
   parser.on('data', chunk => output.push(chunk));
   const ended = once(parser, 'end');
@@ -436,6 +436,14 @@ test('space packets expose the header and secondary fields without recursive par
   parser.end(Buffer.concat(Array.from({ length: 10000 }, () => frame)));
   await once(parser, 'end');
   assert.equal(count, 10000);
+});
+
+test('space packets accept Uint8Array views with contiguous and split headers', async () => {
+  const frame = Uint8Array.of(0xff, 0, 1, 0xc0, 7, 0, 1, 65, 66, 0xff).subarray(1, 9);
+  const expected = await parse<SpacePacket | number[]>(new SpacePacketParser(), [Buffer.from(frame)]);
+  for (const chunks of [[frame], [frame.subarray(0, 5), frame.subarray(5)]]) {
+    assert.deepEqual(await parse<SpacePacket | number[]>(new SpacePacketParser(), chunks), expected);
+  }
 });
 
 test('timeout parser emits bounded frames, flushes the tail, and has no timer after destroy', async t => {
